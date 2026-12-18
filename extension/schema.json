@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "properties": {
+    "paused": {
+      "title": "Protection paused from the FilterPhone dashboard",
+      "description": "Set by FilterPhone Desktop while the administrator has paused protection.",
+      "type": "boolean"
+    },
+    "video": {
+      "title": "Video",
+      "description": "block (default) or allow, as set for this computer in the FilterPhone dashboard.",
+      "type": "string",
+      "enum": ["block", "allow"]
+    }
+  }
+}

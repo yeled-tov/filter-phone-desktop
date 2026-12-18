@@ -1,0 +1,23 @@
+Third-party components in the FilterPhone Chrome component
+==========================================================
+
+1) models/yunet.onnx
+   YuNet face detector (face_detection_yunet_2023mar), OpenCV Zoo
+   https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+   Downloaded from https://huggingface.co/opencv/face_detection_yunet (revision 3cc26e7f)
+   SHA-256 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+   License: MIT, Copyright (c) 2020 Shiqi Yu
+
+2) models/gender_vit_int8.onnx
+   ViT image classifier fine-tuned for gender on FairFace: dima806/fairface_gender_image_detection
+   https://huggingface.co/dima806/fairface_gender_image_detection (Apache License 2.0)
+   ONNX int8 export: https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX (revision 8e291389)
+   SHA-256 bffd871d6e8ce462f201f252ab3558ee3ea6d8340e228978ea6ecb7ee7fe9424
+   Base model: google/vit-base-patch16-224-in21k (Apache License 2.0)
+   Training data: FairFace (Karkkainen & Joo, WACV 2021), Creative Commons Attribution 4.0 International.
+
+3) lib/ (ONNX Runtime Web 1.31.1)
+   https://github.com/microsoft/onnxruntime — MIT License, Copyright (c) Microsoft Corporation.
+
+The full license texts: MIT — https://opensource.org/license/mit ; Apache 2.0 —
+https://www.apache.org/licenses/LICENSE-2.0 ; CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
