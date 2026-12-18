@@ -1,10 +1,11 @@
 // The on-device image filter. Runs in the extension's offscreen document: images are fetched with the
-// extension's host permission, faces are found with YuNet and each face is classified by the gender model.
-// Nothing leaves the computer. Requests are de-duplicated, cached and served visible-first.
+// extension's host permission, faces are found with YuNet and each face is classified by our small gender
+// model; the faces it is unsure about get a second opinion from the large ViT (decide.js). Nothing leaves the
+// computer. Requests are de-duplicated, cached and served visible-first.
 
 import * as ort from "./lib/ort.bundle.min.mjs";
-import { INPUT, decode, toYunetInput } from "./yunet.js";
-import { SETTINGS, countedFaces, faceCrop, femaleProbabilities, letterbox, toClassifierInput, verdict } from "./decide.js";
+import { INPUT, decode, inputSize, toYunetInput } from "./yunet.js";
+import { SETTINGS, countedFaces, faceCrop, femaleProbabilities, firstOpinion, letterbox, toClassifierInput, verdict } from "./decide.js";
 
 ort.env.wasm.wasmPaths = chrome.runtime.getURL("lib/");
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
@@ -12,24 +13,49 @@ ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardw
 const MAX_FACES = 8;
 const CACHE_SIZE = 4000;
 
-async function createSession(file) {
-  const url = chrome.runtime.getURL(`models/${file}`);
-  const options = (eps) => ({ executionProviders: eps, graphOptimizationLevel: "all" });
-  if ("gpu" in navigator) {
-    try {
-      return await ort.InferenceSession.create(url, options(["webgpu", "wasm"]));
-    } catch {
-      // No usable GPU: the CPU path below.
-    }
-  }
-  return ort.InferenceSession.create(url, options(["wasm"]));
+// CPU (WASM, multi-threaded) for every model: the tested path on every computer.
+function createSession(file) {
+  return ort.InferenceSession.create(chrome.runtime.getURL(`models/${file}`), {
+    executionProviders: ["wasm"],
+    graphOptimizationLevel: "all",
+  });
 }
 
-const models = Promise.all([createSession("yunet.onnx"), createSession("gender_vit_int8.onnx")])
+const models = Promise.all([createSession("yunet.onnx"), createSession("gender.onnx")])
   .then(([detector, classifier]) => ({ detector, classifier }));
 
+// The ViT is large (~90 MB): loaded once the fast models are up, so it is ready for the first unsure face.
+let vitSession = null;
+function vit() {
+  vitSession ??= createSession("gender_vit_int8.onnx").catch((error) => {
+    vitSession = null; // try again next time
+    throw error;
+  });
+  return vitSession;
+}
+models.then(() => vit()).catch(() => {});
+
 const detectorCanvas = new OffscreenCanvas(INPUT, INPUT).getContext("2d", { willReadFrequently: true });
-const cropCanvas = new OffscreenCanvas(SETTINGS.classifierSize, SETTINGS.classifierSize).getContext("2d", { willReadFrequently: true });
+const cropCanvases = new Map(); // size -> 2d context
+
+/** The face crops as one classifier batch at size x size. */
+function cropBatch(image, rects, size) {
+  let ctx = cropCanvases.get(size);
+  if (!ctx) {
+    ctx = new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true });
+    // Large faces are scaled down a lot: smooth (area-like) resampling, as in training.
+    ctx.imageSmoothingQuality = "high";
+    cropCanvases.set(size, ctx);
+  }
+  const stride = 3 * size * size;
+  const batch = new Float32Array(rects.length * stride);
+  rects.forEach((c, i) => {
+    ctx.clearRect(0, 0, size, size); // transparent images must not show the previous crop
+    ctx.drawImage(image.source, c.x, c.y, c.w, c.h, 0, 0, size, size);
+    toClassifierInput(ctx.getImageData(0, 0, size, size).data, size, batch, i * stride);
+  });
+  return new ort.Tensor("float32", batch, [rects.length, 3, size, size]);
+}
 
 async function loadImage(url) {
   const response = await fetch(url, { credentials: "include", cache: "force-cache" });
@@ -54,7 +80,7 @@ async function loadImage(url) {
 }
 
 // Running totals per stage (ms), for diagnostics: "fp:stats" returns them.
-export const stats = { images: 0, faces: 0, load: 0, detect: 0, classify: 0 };
+export const stats = { images: 0, faces: 0, load: 0, detect: 0, classify: 0, unsure: 0, second: 0 };
 
 /** "clean" or "blocked" for one image URL; throws when the image cannot be read. */
 export async function analyze(url) {
@@ -69,36 +95,38 @@ export async function analyze(url) {
     const { detector, classifier } = await models;
     t = performance.now();
     const box = letterbox(image.width, image.height);
+    const { width, height } = inputSize(box.width, box.height);
     detectorCanvas.fillStyle = "#000";
-    detectorCanvas.fillRect(0, 0, INPUT, INPUT);
+    detectorCanvas.fillRect(0, 0, width, height);
     detectorCanvas.drawImage(image.source, 0, 0, box.width, box.height);
-    const pixels = detectorCanvas.getImageData(0, 0, INPUT, INPUT).data;
-    const raw = await detector.run({ input: new ort.Tensor("float32", toYunetInput(pixels), [1, 3, INPUT, INPUT]) });
-    const faces = countedFaces(decode(Object.fromEntries(Object.entries(raw).map(([name, tensor]) => [name, tensor.data])))).slice(0, MAX_FACES);
+    const pixels = detectorCanvas.getImageData(0, 0, width, height).data;
+    const raw = await detector.run({ input: new ort.Tensor("float32", toYunetInput(pixels, width, height), [1, 3, height, width]) });
+    const outputs = Object.fromEntries(Object.entries(raw).map(([name, tensor]) => [name, tensor.data]));
+    const faces = countedFaces(decode(outputs, { width })).slice(0, MAX_FACES);
     stats.detect += performance.now() - t;
-    if (faces.length === 0) {
-      return "clean";
-    }
-    const size = SETTINGS.classifierSize;
-    const stride = 3 * size * size;
-    const batch = new Float32Array(faces.length * stride);
-    let used = 0;
-    for (const face of faces) {
-      const c = faceCrop(face, box.scale, image.width, image.height);
-      if (c) {
-        cropCanvas.drawImage(image.source, c.x, c.y, c.w, c.h, 0, 0, size, size);
-        toClassifierInput(cropCanvas.getImageData(0, 0, size, size).data, size, batch, used * stride);
-        used++;
-      }
-    }
-    if (used === 0) {
+    const rects = faces.map((face) => faceCrop(face, box.scale, image.width, image.height)).filter(Boolean);
+    if (rects.length === 0) {
       return "clean";
     }
     t = performance.now();
-    const out = await classifier.run({ pixel_values: new ort.Tensor("float32", batch.subarray(0, used * stride), [used, 3, size, size]) });
+    const out = await classifier.run({ pixel_values: cropBatch(image, rects, SETTINGS.classifierSize) });
+    const first = femaleProbabilities(out.logits.data);
     stats.classify += performance.now() - t;
-    stats.faces += used;
-    return verdict(femaleProbabilities(out.logits.data));
+    stats.faces += rects.length;
+    const opinions = first.map((p) => firstOpinion(p));
+    if (opinions.includes("woman")) {
+      return "blocked";
+    }
+    const unsure = rects.filter((_, i) => opinions[i] === "unsure");
+    if (unsure.length === 0) {
+      return "clean";
+    }
+    const second = await vit();
+    t = performance.now();
+    const out2 = await second.run({ pixel_values: cropBatch(image, unsure, SETTINGS.vitSize) });
+    stats.second += performance.now() - t;
+    stats.unsure += unsure.length;
+    return verdict(first, femaleProbabilities(out2.logits.data));
   } finally {
     image.close();
   }

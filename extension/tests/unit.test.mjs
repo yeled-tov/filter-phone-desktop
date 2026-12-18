@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decode, iou, nonMaxSuppression, toYunetInput, INPUT } from "../src/yunet.js";
-import { countedFaces, faceCrop, femaleProbabilities, letterbox, toClassifierInput, verdict, SETTINGS } from "../src/decide.js";
+import { decode, inputSize, iou, nonMaxSuppression, toYunetInput, INPUT } from "../src/yunet.js";
+import { countedFaces, faceCrop, femaleProbabilities, firstOpinion, letterbox, toClassifierInput, verdict, SETTINGS } from "../src/decide.js";
 
 /** Zeroed YuNet outputs for a 640 input. */
 function emptyOutputs() {
@@ -49,6 +49,29 @@ test("NMS keeps the best of overlapping boxes and separate boxes both", () => {
 test("the detector input is BGR planes with raw values", () => {
   const rgba = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 1, 2, 3, 255]);
   assert.deepEqual([...toYunetInput(rgba, 2)], [30, 60, 90, 3, 20, 50, 80, 2, 10, 40, 70, 1]);
+  assert.deepEqual([...toYunetInput(rgba, 4, 1)], [30, 60, 90, 3, 20, 50, 80, 2, 10, 40, 70, 1]);
+});
+
+test("the detector input is the image's own size, rounded up to multiples of 32", () => {
+  assert.deepEqual(inputSize(300, 200), { width: 320, height: 224 });
+  assert.deepEqual(inputSize(640, 480), { width: 640, height: 480 });
+  assert.deepEqual(inputSize(10, 1), { width: 32, height: 32 });
+});
+
+test("decode on a non-square input uses its width for the anchor grid", () => {
+  const out = {};
+  for (const s of [8, 16, 32]) {
+    const n = (320 / s) * (224 / s);
+    out[`cls_${s}`] = new Float32Array(n);
+    out[`obj_${s}`] = new Float32Array(n);
+    out[`bbox_${s}`] = new Float32Array(n * 4);
+  }
+  const idx = 3 * (320 / 32) + 7; // row 3, col 7 at stride 32
+  out.cls_32[idx] = 1;
+  out.obj_32[idx] = 1;
+  out.bbox_32.set([0.5, 0.5, 0, 0], idx * 4); // centre (7.5, 3.5) cells, 1 x 1 cell
+  const [f] = decode(out, { width: 320 });
+  assert.ok(Math.abs(f.x - (7.5 * 32 - 16)) < 1e-3 && Math.abs(f.y - (3.5 * 32 - 16)) < 1e-3);
 });
 
 test("letterbox scales large images down and never enlarges small ones", () => {
@@ -77,11 +100,26 @@ test("classifier input is RGB planes scaled to [-1, 1]", () => {
   assert.deepEqual([...v].map((x) => Math.round(x * 100) / 100), [-1, 1, 0]);
 });
 
-test("female probability comes from the [female, male] logits; any woman blocks the image", () => {
+test("female probability comes from the [female, male] logits", () => {
   const probs = femaleProbabilities(new Float32Array([2, 0, -3, 1]));
   assert.ok(probs[0] > 0.85 && probs[1] < 0.05);
-  assert.equal(verdict(probs), "blocked");
-  assert.equal(verdict([probs[1]]), "clean");
+});
+
+test("the small model decides when it is sure; in between it asks the ViT", () => {
+  assert.equal(firstOpinion(0.95), "woman");
+  assert.equal(firstOpinion(SETTINGS.sureFemale), "woman");
+  assert.equal(firstOpinion(0.05), "man");
+  assert.equal(firstOpinion(SETTINGS.sureMale), "man");
+  assert.equal(firstOpinion(0.5), "unsure");
+  assert.ok(SETTINGS.sureMale < SETTINGS.femaleThreshold && SETTINGS.femaleThreshold < SETTINGS.sureFemale);
+});
+
+test("any woman blocks the image: sure by the small model, or by the ViT", () => {
+  assert.equal(verdict([0.9, 0.1]), "blocked");
+  assert.equal(verdict([0.1, 0.05]), "clean");
   assert.equal(verdict([]), "clean");
-  assert.equal(SETTINGS.femaleThreshold, 0.5);
+  // An unsure face alone does not block; the ViT's answer decides it.
+  assert.equal(verdict([0.5]), "clean");
+  assert.equal(verdict([0.5], [0.7]), "blocked");
+  assert.equal(verdict([0.5, 0.1], [0.3]), "clean");
 });

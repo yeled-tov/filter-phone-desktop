@@ -1,6 +1,7 @@
-// Builds the FilterPhone Chrome component into dist/ (and dist.zip with --zip): the extension sources, ONNX
-// Runtime Web from node_modules, and the two models, downloaded from their original publishers and verified
-// by SHA-256 (a changed or tampered file fails the build). Models are cached in .cache/.
+// Builds the FilterPhone Chrome component into dist/ (and filterphone-chrome.zip with --zip): the extension
+// sources, ONNX Runtime Web from node_modules, and the models: the ViT downloaded from its publisher, YuNet
+// (made any-size) and our own small gender classifier from models/ in this repository (training/). Every
+// model is verified by SHA-256 (a changed or tampered file fails the build). Downloads are cached in .cache/.
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -14,13 +15,23 @@ const CACHE = join(HERE, ".cache");
 
 export const MODELS = [
   {
-    // YuNet face detector, OpenCV Zoo (MIT).
+    // YuNet face detector, OpenCV Zoo (MIT): face_detection_yunet_2023mar.onnx (SHA-256 8f2383e4…, from
+    // https://huggingface.co/opencv/face_detection_yunet revision 3cc26e7f) with its input made any-size by
+    // training/yunet_dynamic.py; the weights are unchanged.
     file: "yunet.onnx",
-    url: "https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx",
-    sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    local: "models/yunet_dynamic.onnx",
+    sha256: "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
   },
   {
-    // ViT gender classifier trained on FairFace (dima806/fairface_gender_image_detection, Apache-2.0), ONNX int8.
+    // Our small gender classifier, decides most faces: MobileNetV4-Conv-Small trained on FairFace and Open
+    // Images face crops (training/README.md).
+    file: "gender.onnx",
+    local: "models/gender_mnv4s_160.onnx",
+    sha256: "64dc6ac36d9b452f68c027d3d8443c7099ef06f7b8f4c6c262a1c4472ccb68ed",
+  },
+  {
+    // Second opinion for the faces the small model is unsure about: ViT gender classifier trained on FairFace
+    // (dima806/fairface_gender_image_detection, Apache-2.0), ONNX int8.
     file: "gender_vit_int8.onnx",
     url: "https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/8e2913896361751b45f598ab1bcd914541a51ee2/onnx/model_int8.onnx",
     sha256: "bffd871d6e8ce462f201f252ab3558ee3ea6d8340e228978ea6ecb7ee7fe9424",
@@ -41,7 +52,15 @@ async function exists(path) {
   }
 }
 
-async function model({ file, url, sha256: expected }) {
+async function model({ file, url, local, sha256: expected }) {
+  if (local) {
+    const path = join(HERE, local);
+    const actual = sha256(await readFile(path));
+    if (actual !== expected) {
+      throw new Error(`${local}: SHA-256 ${actual} does not match the pinned ${expected}`);
+    }
+    return path;
+  }
   const cached = join(CACHE, file);
   if (await exists(cached)) {
     const buf = await readFile(cached);
