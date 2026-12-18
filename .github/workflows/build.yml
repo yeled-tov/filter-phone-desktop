@@ -95,12 +95,16 @@ jobs:
           retention-days: 14
 
       # ----- Contract tests against the real FilterPhone backend code -----
+      # The backend repository is private: this needs the BACKEND_REPO_TOKEN secret, a fine-grained token with
+      # read-only "Contents" access to yeled-tov/filterphone only (docs/INSTALL.md, "CI secrets").
       - name: Check out the FilterPhone backend (pinned)
         uses: actions/checkout@v4
         with:
           repository: yeled-tov/filterphone
           ref: ${{ env.FILTERPHONE_BACKEND_COMMIT }}
           path: backend
+          token: ${{ secrets.BACKEND_REPO_TOKEN || github.token }}
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:

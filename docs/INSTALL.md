@@ -83,3 +83,14 @@ organization" לא נשאר אחרי ההסרה.
 ההסרה משחזרת רק את מה שהתוכנה שינתה — בלי לגעת בהגדרות משתמש או בכללי חומת אש אחרים.
 שירות WireGuard הרשמי נשאר במחשב אלא אם הוסר ידנית (הוא רכיב כללי). איפוס/התקנה
 מחדש של Windows תמיד אפשריים.
+
+## סודות לבנייה ב-GitHub (CI secrets)
+
+מוגדרים ב-GitHub: מאגר `filter-phone-desktop` ← Settings ← Secrets and variables ← Actions ← New repository secret.
+
+- **`BACKEND_REPO_TOKEN`** — מאגר השרת (`yeled-tov/filterphone`) פרטי, ובדיקות החוזה בבנייה צריכות לקרוא
+  אותו. יוצרים טוקן מוגבל: GitHub ← Settings ← Developer settings ← Personal access tokens ←
+  Fine-grained tokens ← Generate new token; ב-Repository access בוחרים **רק** את `yeled-tov/filterphone`,
+  וב-Permissions רק **Contents: Read-only**. מעתיקים את הטוקן לסוד בשם `BACKEND_REPO_TOKEN`.
+  הטוקן קורא בלבד ורק את המאגר הזה; כשהוא פג — מחדשים באותה דרך.
+- **`CODE_SIGN_PFX_BASE64`** (+ הסיסמה שלו) — תעודת חתימת הקוד, ראו "שדרוג" למעלה.
