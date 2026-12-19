@@ -1,7 +1,13 @@
 // Builds the FilterPhone Chrome component into dist/ (and filterphone-chrome.zip with --zip): the extension
-// sources, ONNX Runtime Web from node_modules, and the models: the ViT downloaded from its publisher, YuNet
-// (made any-size) and our own small gender classifier from models/ in this repository (training/). Every
-// model is verified by SHA-256 (a changed or tampered file fails the build). Downloads are cached in .cache/.
+// sources, ONNX Runtime Web from node_modules, and the models: SigLIP2 and the ViT downloaded from their
+// publishers, YuNet (made any-size) and our own small gender classifier from models/ in this repository
+// (training/). Every model is verified by SHA-256 (a changed or tampered file fails the build). Downloads are
+// cached in .cache/.
+//
+// The server's heads (what turns the SigLIP2 embedding into "a woman in the picture", and its thresholds) come
+// from a checkout of the FilterPhone backend — the same file the server uses, so the extension decides as the
+// server does. The backend is private: the heads are not kept in this repository. FILTERPHONE_BACKEND is the
+// checkout's path (CI: backend/, next to extension/; locally the default is ../../filterphone).
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -23,6 +29,14 @@ export const MODELS = [
     sha256: "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
   },
   {
+    // The FilterPhone server's model: SigLIP2 base/32 at 256 x 256 (google/siglip2-base-patch32-256,
+    // Apache-2.0), vision part, ONNX with 4-bit weights (MatMulNBits, block 32), from the same pinned revision
+    // the server uses (the server runs the full-precision file; measured: the same decisions within ~1%).
+    file: "siglip.onnx",
+    url: "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/vision_model_q4.onnx",
+    sha256: "9e82237d9a1d89948502aff9df02129c28698d793e01f15f62e2267682615499",
+  },
+  {
     // Our small gender classifier, decides most faces: MobileNetV4-Conv-Small trained on FairFace and Open
     // Images face crops (training/README.md).
     file: "gender.onnx",
@@ -42,6 +56,37 @@ const ORT_FILES = ["ort.bundle.min.mjs", "ort-wasm-simd-threaded.jsep.mjs", "ort
 const SOURCES = ["background.js", "content.js", "content.css", "decide.js", "offscreen.html", "offscreen.js", "yunet.js"];
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+
+const HEADS = join("server", "filterphone", "engine", "heads.json");
+const EMBEDDER = "siglip2-base-patch32-256";
+
+/**
+ * The server's "female" head and level-1 thresholds, from the backend checkout. Only what the extension uses;
+ * the build fails when the backend is missing or its heads are for another model (no silent fallback).
+ */
+export async function serverHeads(backend = process.env.FILTERPHONE_BACKEND) {
+  const roots = backend ? [backend] : [join(HERE, "..", "backend"), join(HERE, "..", "..", "filterphone")];
+  for (const root of roots) {
+    const path = join(root, HEADS);
+    if (!(await exists(path))) {
+      continue;
+    }
+    const doc = JSON.parse(await readFile(path, "utf8"));
+    if (doc.format !== 1 || doc.embedder !== EMBEDDER || doc.dim !== 768 || !doc.heads?.female?.w) {
+      throw new Error(`${path}: heads for ${doc.embedder} (format ${doc.format}), expected ${EMBEDDER}`);
+    }
+    const t = doc.thresholds;
+    return {
+      format: 1,
+      version: doc.version,
+      embedder: doc.embedder,
+      dim: doc.dim,
+      female: { w: doc.heads.female.w, b: doc.heads.female.b },
+      thresholds: { female_strict: t.female_strict, female_check: t.female_check, female: t.female },
+    };
+  }
+  throw new Error(`the server's heads (${HEADS}) were not found in ${roots.join(", ")}: set FILTERPHONE_BACKEND to a checkout of the FilterPhone backend`);
+}
 
 async function exists(path) {
   try {
@@ -101,6 +146,9 @@ export async function build({ zip = false } = {}) {
   for (const m of MODELS) {
     await copyFile(await model(m), join(DIST, "models", m.file));
   }
+  const heads = await serverHeads();
+  await writeFile(join(DIST, "models", "heads.json"), JSON.stringify(heads));
+  console.log(`server heads ${heads.version}`);
   if (zip) {
     const out = join(HERE, "filterphone-chrome.zip");
     await rm(out, { force: true });

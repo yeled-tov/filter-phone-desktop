@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decode, inputSize, iou, nonMaxSuppression, toYunetInput, INPUT } from "../src/yunet.js";
-import { countedFaces, faceCrop, femaleProbabilities, firstOpinion, letterbox, toClassifierInput, verdict, SETTINGS } from "../src/decide.js";
+import {
+  countedFaces, faceCrop, femaleProbabilities, femaleScore, firstOpinion, letterbox, parseHeads, pictureOpinion, pictureViews,
+  toClassifierInput, verdict, withoutFaces, SETTINGS,
+} from "../src/decide.js";
+import { serverHeads } from "../build.mjs";
 
 /** Zeroed YuNet outputs for a 640 input. */
 function emptyOutputs() {
@@ -122,4 +126,63 @@ test("any woman blocks the image: sure by the small model, or by the ViT", () =>
   assert.equal(verdict([0.5]), "clean");
   assert.equal(verdict([0.5], [0.7]), "blocked");
   assert.equal(verdict([0.5, 0.1], [0.3]), "clean");
+});
+
+/** Heads in the server's format (base64 little-endian float32) for a small test dimension. */
+function headsDoc(w, b, thresholds = { female_strict: 0.8248, female_check: 0.1721, female: 0.4446 }) {
+  const bytes = new Uint8Array(new Float32Array(w).buffer);
+  return { version: "test", dim: w.length, female: { w: btoa(String.fromCharCode(...bytes)), b }, thresholds };
+}
+
+test("the server's heads: base64 float32 weights, checked dimension and thresholds", () => {
+  const heads = parseHeads(headsDoc([1, -2, 0.5], 0.25));
+  assert.deepEqual([...heads.w], [1, -2, 0.5]);
+  assert.equal(heads.b, 0.25);
+  assert.throws(() => parseHeads({ ...headsDoc([1, 2], 0), dim: 3 }), /expected 3 weights/);
+  assert.throws(() => parseHeads(headsDoc([1, 2], 0, { female_strict: 0.8, female_check: 0.2 })), /bad threshold female/);
+});
+
+test("female score: logistic regression on the L2-normalised embedding, the strictest view counts", () => {
+  const heads = parseHeads(headsDoc([2, 0], -1));
+  const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+  // [3, 4] normalised is [0.6, 0.8]: 2 * 0.6 - 1 = 0.2.
+  assert.ok(Math.abs(femaleScore(new Float32Array([3, 4]), heads) - sigmoid(0.2)) < 1e-6);
+  // Two views: [0, 5] -> -1, [5, 0] -> 1; the higher one is the picture's score.
+  assert.ok(Math.abs(femaleScore(new Float32Array([0, 5, 5, 0]), heads) - sigmoid(1)) < 1e-6);
+});
+
+test("the whole picture decides when sure, the faces in between, the score again when no face is found", () => {
+  const t = { female_strict: 0.8248, female_check: 0.1721, female: 0.4446 };
+  assert.equal(pictureOpinion(0.9, t), "woman");
+  assert.equal(pictureOpinion(0.8248, t), "woman");
+  assert.equal(pictureOpinion(0.1, t), "clean");
+  assert.equal(pictureOpinion(0.5, t), "look");
+  assert.equal(pictureOpinion(0.1721, t), "look");
+  assert.equal(withoutFaces(0.5, t), "blocked");
+  assert.equal(withoutFaces(0.3, t), "clean");
+});
+
+test("picture views: the whole picture, and for a banner up to 3 squares along it (the server's siglip_views)", () => {
+  assert.deepEqual(pictureViews(640, 480), [{ x: 0, y: 0, w: 640, h: 480 }]);
+  assert.deepEqual(pictureViews(400, 200), [{ x: 0, y: 0, w: 400, h: 200 }]); // aspect 2 exactly: not a banner
+  assert.deepEqual(pictureViews(900, 100), [
+    { x: 0, y: 0, w: 900, h: 100 },
+    { x: 0, y: 0, w: 100, h: 100 },
+    { x: 400, y: 0, w: 100, h: 100 },
+    { x: 800, y: 0, w: 100, h: 100 },
+  ]);
+  assert.deepEqual(pictureViews(100, 250), [
+    { x: 0, y: 0, w: 100, h: 250 },
+    { x: 0, y: 0, w: 100, h: 100 },
+    { x: 0, y: 75, w: 100, h: 100 },
+    { x: 0, y: 150, w: 100, h: 100 },
+  ]);
+});
+
+// Needs a checkout of the FilterPhone backend, as the build does (FILTERPHONE_BACKEND).
+test("build: the heads come from the backend checkout, only the female head and the level-1 thresholds", async () => {
+  const heads = await serverHeads();
+  assert.equal(heads.embedder, "siglip2-base-patch32-256");
+  assert.deepEqual(Object.keys(heads.thresholds).sort(), ["female", "female_check", "female_strict"]);
+  assert.equal(parseHeads(heads).w.length, 768);
 });

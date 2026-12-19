@@ -28,7 +28,14 @@ Third-party components in the FilterPhone Chrome component
    Base model: google/vit-base-patch16-224-in21k (Apache License 2.0)
    Training data: FairFace (Karkkainen & Joo, WACV 2021), Creative Commons Attribution 4.0 International.
 
-4) lib/ (ONNX Runtime Web 1.31.1)
+4) models/siglip.onnx (the whole-picture model, the same model as the FilterPhone server)
+   SigLIP 2 base, patch 32, 256 x 256 (Google): https://huggingface.co/google/siglip2-base-patch32-256
+   License: Apache License 2.0. Vision part, ONNX with 4-bit weights: vision_model_q4.onnx from
+   https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX (revision 7efccb86)
+   SHA-256 9e82237d9a1d89948502aff9df02129c28698d793e01f15f62e2267682615499
+   models/heads.json: FilterPhone's classifier on top of it (the server's), trained by FilterPhone.
+
+5) lib/ (ONNX Runtime Web 1.31.1)
    https://github.com/microsoft/onnxruntime — MIT License, Copyright (c) Microsoft Corporation.
 
 The full license texts: MIT — https://opensource.org/license/mit ; Apache 2.0 —

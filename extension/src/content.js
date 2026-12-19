@@ -10,7 +10,7 @@
   window.__filterPhone = true;
 
   const STATE = "data-fp-state";
-  const MIN_SIDE = 64;
+  const MIN_SIDE = 24; // shorter side, px: smaller pictures are icons (as on the server)
   const MEDIA = "img, input[type='image'], video, [style*='url(']";
   const config = { paused: false, video: "block" };
   const lastUrl = new WeakMap();
@@ -72,7 +72,7 @@
     if (!url || lastUrl.get(img) === url) {
       return;
     }
-    if (img.naturalWidth && Math.max(img.naturalWidth, img.naturalHeight) < MIN_SIDE) {
+    if (img.naturalWidth && Math.min(img.naturalWidth, img.naturalHeight) < MIN_SIDE) {
       lastUrl.set(img, url);
       img.setAttribute(STATE, "clean"); // an icon, not a photo
       return;

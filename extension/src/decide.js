@@ -1,19 +1,28 @@
-// The on-device decision: which faces count, how each face is cropped, and the image verdict.
+// The on-device decision — the same order as the FilterPhone server (level 1), in three steps:
 //
-// Two gender classifiers, in a cascade: our small model (MobileNetV4, a few ms per face) decides every face it
-// is sure about; only the faces it is unsure about (about a quarter) go to the large ViT (~25x slower).
-// Measured on 2,616 held-out real-world faces (Open Images): the cascade is as accurate as the ViT alone
-// (92.2% vs 92.6%), and on 360 COCO val2017 photos it flags 79% of the photos with a woman, 5% of the photos
-// with only men and 2% of the photos without people (the ViT alone: 81% / 4% / 1%). training/README.md.
+// 1. Too small to show anyone (shorter side under 24 px, as on the server): an icon, clean.
+// 2. A woman in the picture? The server's own model: SigLIP2 base/32 (4-bit weights, ~110 ms per picture in a
+//    batch) with the server's linear heads (heads.json, taken from the server at build time), the same input
+//    and thresholds. It sees the whole picture, so it also finds women without a visible face (from behind,
+//    far away, face covered). Sure woman: blocked; sure no woman: clean. In between (about a fifth of the
+//    photos) the faces decide:
+// 3. Faces: YuNet finds them; our small gender model (MobileNetV4, a few ms per face) decides every face it is
+//    sure about, the large ViT the rest. No face found: the whole-picture score decides, as on the server.
+//
+// Measured on 3,086 held-out Open Images photos: 88.6% of the photos with a woman blocked (the server: 89.1%;
+// faces alone: 72.6%), 15.9% of the photos with only men and 1.1% of the photos without people
+// (training/README.md).
 
 export const SETTINGS = Object.freeze({
+  pictureSize: 256, // the server's model input (the picture stretched to a square, as on the server)
+  tileAspect: 2, // a picture longer than this (a banner) is also checked in up to 3 square parts, as on the server
   faceThreshold: 0.7, // YuNet score
   minFace: 16, // px, smallest face side counted (in the 640 letterbox)
   sureMale: 0.2, // small model P(female) at or below this: a man, final
   sureFemale: 0.8, // small model P(female) at or above this: a woman, final
   femaleThreshold: 0.5, // ViT P(female) for the faces in between
   margin: 0.25, // crop margin around the face, per side, as a share of its size
-  minImage: 64, // px: images smaller than this on their longest side are icons, not photos
+  minSide: 24, // px: pictures whose shorter side is smaller are icons, not checked (the server's MIN_SIDE)
   classifierSize: 160, // small model input
   vitSize: 224, // ViT input
 });
@@ -67,6 +76,78 @@ export function femaleProbabilities(logits) {
     probs.push(f / (f + Math.exp(logits[i + 1] - m)));
   }
   return probs;
+}
+
+/**
+ * The parts of a picture the server's model looks at, as source rectangles: the whole picture, and for a long
+ * banner (aspect above tileAspect) also up to 3 overlapping squares along it — the server's siglip_views.
+ */
+export function pictureViews(width, height, settings = SETTINGS) {
+  const views = [{ x: 0, y: 0, w: width, h: height }];
+  const long = Math.max(width, height);
+  const short = Math.min(width, height);
+  if (short > 0 && long / short > settings.tileAspect) {
+    const n = Math.min(3, Math.ceil(long / short));
+    const step = (long - short) / Math.max(n - 1, 1);
+    for (let i = 0; i < n; i++) {
+      const o = Math.round(i * step);
+      views.push(width >= height ? { x: o, y: 0, w: short, h: height } : { x: 0, y: o, w: width, h: short });
+    }
+  }
+  return views;
+}
+
+/**
+ * The server's heads (models/heads.json): logistic regressions on the L2-normalised SigLIP2 embedding, weights
+ * as base64 little-endian float32. Only what the level-1 decision needs: "female" and its thresholds.
+ */
+export function parseHeads(doc) {
+  const floats = (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return new Float32Array(bytes.buffer, 0, bytes.length / 4);
+  };
+  const w = floats(doc.female.w);
+  if (w.length !== doc.dim) {
+    throw new Error(`heads: expected ${doc.dim} weights, got ${w.length}`);
+  }
+  const t = doc.thresholds;
+  for (const k of ["female_strict", "female_check", "female"]) {
+    if (!(typeof t[k] === "number" && t[k] > 0 && t[k] < 1)) {
+      throw new Error(`heads: bad threshold ${k}`);
+    }
+  }
+  return { version: doc.version, dim: doc.dim, w, b: Number(doc.female.b), thresholds: t };
+}
+
+/** P(woman in the picture) per view, from the SigLIP2 embeddings (views x dim): the strictest view counts. */
+export function femaleScore(embeddings, heads) {
+  const { dim, w, b } = heads;
+  let best = 0;
+  for (let v = 0; v * dim < embeddings.length; v++) {
+    let dot = 0;
+    let norm = 0;
+    for (let i = 0; i < dim; i++) {
+      const e = embeddings[v * dim + i];
+      dot += e * w[i];
+      norm += e * e;
+    }
+    const z = Math.min(30, Math.max(-30, dot / Math.sqrt(norm || 1) + b));
+    best = Math.max(best, 1 / (1 + Math.exp(-z)));
+  }
+  return best;
+}
+
+/** What the server's score says: "woman" (blocked), "clean", or "look" (the faces decide). */
+export function pictureOpinion(female, thresholds) {
+  if (female >= thresholds.female_strict) {
+    return "woman";
+  }
+  return female < thresholds.female_check ? "clean" : "look";
+}
+
+/** In between and no face found (from behind, far away, a drawing): the whole-picture score decides, as on the server. */
+export function withoutFaces(female, thresholds) {
+  return female >= thresholds.female ? "blocked" : "clean";
 }
 
 /** What the small model's P(female) means for one face: "woman", "man", or "unsure" (ask the ViT). */
