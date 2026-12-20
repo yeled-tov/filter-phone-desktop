@@ -149,3 +149,33 @@ public class LightModeTests
         Assert.Null(r.Controls!.DnsTemplate);
     }
 }
+
+public class OurPolicyValueTests
+{
+    private static readonly Uri Base = new("https://api.filterphone.com");
+
+    private static PolicyValue Chrome(string name) => MachinePolicies.ChromeAll.Single(p => p.Name == name);
+
+    [Theory]
+    [InlineData("QuicAllowed", "0", true)]
+    [InlineData("QuicAllowed", "1", false)]
+    [InlineData("DnsOverHttpsMode", "off", true)]          // the VPN mode's value
+    [InlineData("DnsOverHttpsMode", "secure", true)]       // the light mode's value
+    [InlineData("DnsOverHttpsMode", "automatic", false)]
+    [InlineData("ProxyMode", "direct", true)]
+    [InlineData("ProxyMode", "system", false)]
+    [InlineData("IncognitoModeAvailability", "1", true)]
+    [InlineData("DnsOverHttpsTemplates", "https://api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxyz", true)]
+    [InlineData("DnsOverHttpsTemplates", "https://dns.google/dns-query", false)]
+    public void A_value_we_write_is_recognised_in_either_mode(string name, string value, bool ours) =>
+        Assert.Equal(ours, MachinePolicies.IsOurValue(Chrome(name), value, Base));
+
+    [Fact]
+    public void Absent_and_other_policies_are_not_ours()
+    {
+        Assert.False(MachinePolicies.IsOurValue(Chrome("QuicAllowed"), null, Base));
+        var store = MachinePolicies.Store[0];
+        Assert.True(MachinePolicies.IsOurValue(store, "1", Base));
+        Assert.False(MachinePolicies.IsOurValue(store, "0", Base));
+    }
+}

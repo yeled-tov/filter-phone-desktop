@@ -376,7 +376,9 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         var current = key.GetValue(v.Name);
         if (!state.PolicyBackup.ContainsKey(id))
         {
-            state.PolicyBackup[id] = current is { } old ? Convert.ToString(old, CultureInfo.InvariantCulture) : null;
+            // A value we write ourselves, already there, is a leftover of an earlier install: the original is "absent".
+            var old = current is null ? null : Convert.ToString(current, CultureInfo.InvariantCulture);
+            state.PolicyBackup[id] = IsOurs(v, old) ? null : old;
         }
         if (current is not null && Convert.ToString(current, CultureInfo.InvariantCulture) == Convert.ToString(v.Value, CultureInfo.InvariantCulture)
             && key.GetValueKind(v.Name) == (v.Kind == Core.Policy.RegistryValueKind.DWord ? Microsoft.Win32.RegistryValueKind.DWord : Microsoft.Win32.RegistryValueKind.String))
@@ -427,14 +429,14 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         }
         using var key = Registry.LocalMachine.OpenSubKey(v.KeyPath, writable: true);
         var cur = key?.GetValue(v.Name);
-        // The light mode's DNS address differs per PC: ours is any address of this product's own DNS service.
-        var ours = cur is not null && (Convert.ToString(cur, CultureInfo.InvariantCulture) == Convert.ToString(v.Value, CultureInfo.InvariantCulture)
-            || (v.Name == "DnsOverHttpsTemplates" && cur is string t && Core.Network.SecureDns.IsValidTemplate(t, Core.ProductConfig.Current.ApiBaseUrl)));
-        if (ours)
+        if (cur is not null && IsOurs(v, Convert.ToString(cur, CultureInfo.InvariantCulture)))
         {
             key!.DeleteValue(v.Name, throwOnMissingValue: false);
         }
     }
+
+    private static bool IsOurs(PolicyValue v, string? value) =>
+        MachinePolicies.IsOurValue(v, value, Core.ProductConfig.Current.ApiBaseUrl);
 
     /// <summary>Removes a policy key once it holds nothing of ours (and nothing else), so no empty shell is left.</summary>
     private static void DeleteKeyIfEmpty(string path)
@@ -468,7 +470,7 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         {
             return;
         }
-        if (old is null)
+        if (old is null || IsOurs(v, old))      // (a backup holding our own value, from an older version: never restored)
         {
             key.DeleteValue(v.Name, throwOnMissingValue: false);
         }
@@ -491,7 +493,12 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         state.PolicyBackup.Clear();
         // Leave no empty policy shell behind: Chrome shows "managed by your organization" only while a value is
         // present, but an empty key is still residue the uninstall should not leave.
+        foreach (var sub in MachinePolicies.ChromeSubKeys)
+        {
+            DeleteKeyIfEmpty(sub);
+        }
         DeleteKeyIfEmpty(MachinePolicies.ChromeKey);
+        DeleteKeyIfEmpty(@"SOFTWARE\Policies\Google");
         DeleteKeyIfEmpty(MachinePolicies.StoreKey);
         try
         {

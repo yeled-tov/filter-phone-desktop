@@ -26,8 +26,9 @@
     <FpUpdateManifestUrl Condition="'$(FpUpdateManifestUrl)' == ''"></FpUpdateManifestUrl>
     <FpUpdatePublisher Condition="'$(FpUpdatePublisher)' == ''"></FpUpdatePublisher>
     <!-- The light mode (no VPN): the Chrome Web Store ID of FilterPhone's picture filter for Chrome (extension/).
-         Empty until the extension is published; while empty every PC stays in the VPN mode. Public, not a secret. -->
-    <FpFilterExtensionId Condition="'$(FpFilterExtensionId)' == ''"></FpFilterExtensionId>
+         Empty: every PC stays in the VPN mode. Until Chrome can install it from the store (published, approved by
+         Google) the PC also stays in the VPN mode: it moves only once the extension is installed. Public, not a secret. -->
+    <FpFilterExtensionId Condition="'$(FpFilterExtensionId)' == ''">bdelejpiohldkkkffacgmkiocgfocnen</FpFilterExtensionId>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="FilterPhone.ApiBaseUrl" Value="$(FpApiBaseUrl)" />

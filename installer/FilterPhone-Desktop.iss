@@ -39,6 +39,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile=..\src\FilterPhone.App\Assets\filterphone.ico
 OutputDir=output
 OutputBaseFilename=FilterPhone-Desktop-Setup
 ArchitecturesAllowed=x64compatible

@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Xml.Linq;
+using FilterPhone.Core.Network;
 
 namespace FilterPhone.Core.Policy;
 
@@ -54,6 +56,46 @@ public static class MachinePolicies
     /// <summary>Every Chrome value either mode may set (the template's value is only a placeholder here).</summary>
     public static IReadOnlyList<PolicyValue> ChromeAll { get; } =
         [.. Chrome, .. ChromeLight(string.Empty).Where(l => !Chrome.Any(c => c.Name == l.Name))];
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is what this product itself writes for that policy (in either mode; for the
+    /// light mode's DNS address, any address of our own API host). Such a value found before we set anything is a
+    /// leftover of an earlier install, not the PC's own setting: it is never kept as the "original" to restore,
+    /// because restoring it would leave our policy — and "managed by your organization" — behind for good.
+    /// </summary>
+    public static bool IsOurValue(PolicyValue policy, string? value, Uri apiBase)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (value is null)
+        {
+            return false;
+        }
+        if (value == Convert.ToString(policy.Value, CultureInfo.InvariantCulture))
+        {
+            return true;
+        }
+        if (policy.KeyPath != ChromeKey)
+        {
+            return false;
+        }
+        if (policy.Name == "DnsOverHttpsTemplates")
+        {
+            return SecureDns.IsValidTemplate(value, apiBase);
+        }
+        return Chrome.Concat(ChromeLight(string.Empty))
+            .Any(c => c.Name == policy.Name && Convert.ToString(c.Value, CultureInfo.InvariantCulture) == value);
+    }
+
+    /// <summary>
+    /// The keys under Chrome's policy key that our settings live in, deepest first, so an uninstall can remove each
+    /// one that is left empty and then Chrome's policy key itself.
+    /// </summary>
+    public static IReadOnlyList<string> ChromeSubKeys { get; } =
+    [
+        ChromeKey + @"\3rdparty\extensions",
+        ChromeKey + @"\3rdparty",
+        ChromeKey + @"\ExtensionInstallForcelist",
+    ];
 
     public static IReadOnlyList<PolicyValue> Windows(string defaultAssociationsPath) =>
     [

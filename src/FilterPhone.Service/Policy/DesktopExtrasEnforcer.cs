@@ -81,7 +81,9 @@ internal static class DesktopExtrasEnforcer
         }
         if (!state.DesktopExtraBackup.ContainsKey(Id(v)))
         {
-            state.DesktopExtraBackup[Id(v)] = current is { } old ? Convert.ToString(old, CultureInfo.InvariantCulture) : null;
+            // Our own value already there is a leftover of an earlier install: the original is "absent".
+            var old = current is null ? null : Convert.ToString(current, CultureInfo.InvariantCulture);
+            state.DesktopExtraBackup[Id(v)] = old == Convert.ToString(v.Value, CultureInfo.InvariantCulture) ? null : old;
         }
         Write(key, v);
         return true;
@@ -98,7 +100,7 @@ internal static class DesktopExtrasEnforcer
         {
             return true;
         }
-        if (old is null)
+        if (old is null || old == Convert.ToString(v.Value, CultureInfo.InvariantCulture))   // never restore our own value
         {
             key.DeleteValue(v.Name, throwOnMissingValue: false);
         }
