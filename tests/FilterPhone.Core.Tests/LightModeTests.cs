@@ -75,6 +75,7 @@ public class LightModeTests
         Assert.Equal(Template, p["DnsOverHttpsTemplates"]);
         Assert.Equal(1, p["IncognitoModeAvailability"]);
         Assert.Equal(0, p["BrowserGuestModeEnabled"]);
+        Assert.Equal(0, p["BrowserAddPersonEnabled"]);
         Assert.Equal("direct", p["ProxyMode"]);
         Assert.Contains(MachinePolicies.ChromeAll, x => x.Name == "DnsOverHttpsTemplates");
     }

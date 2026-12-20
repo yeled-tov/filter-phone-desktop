@@ -51,6 +51,8 @@ public static class MachinePolicies
         // Extensions do not run in Incognito or Guest windows.
         new(ChromeKey, "IncognitoModeAvailability", RegistryValueKind.DWord, 1),
         new(ChromeKey, "BrowserGuestModeEnabled", RegistryValueKind.DWord, 0),
+        // A new Chrome profile would browse for a few minutes before Chrome has downloaded the picture filter into it.
+        new(ChromeKey, "BrowserAddPersonEnabled", RegistryValueKind.DWord, 0),
     ];
 
     /// <summary>Every Chrome value either mode may set (the template's value is only a placeholder here).</summary>
