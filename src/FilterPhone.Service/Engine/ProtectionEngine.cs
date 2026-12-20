@@ -58,6 +58,9 @@ internal sealed class ProtectionEngine(
     private static readonly TimeSpan StaleBeforeRestart = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan DataProbeEvery = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan VerifyEvery = TimeSpan.FromMinutes(30);
+    // Dashboard changes (blocks, pause, ad-block exceptions, removal codes) arrive with the server sync: a PC
+    // syncs at least this often (the server's 15-minute default is for phone batteries; a PC is always on).
+    private static readonly TimeSpan DashboardSyncEvery = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan VpnRefreshEvery = TimeSpan.FromHours(6);
     private static readonly TimeSpan RekeyAfterNoHandshake = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan RekeyMinInterval = TimeSpan.FromHours(6);
@@ -611,9 +614,8 @@ internal sealed class ProtectionEngine(
             _pausedUntil = hb.PausedUntil;      // maintenance pause from the dashboard (null once resumed/expired)
             ApplyServerControls(hb);
             _state.Save();
-            var interval = TimeSpan.FromSeconds(Math.Min(hb.IntervalSeconds, _state.HeartbeatIntervalSeconds));
-            // Until everything is verified, check back sooner.
-            _nextServerSync = now + (_snapshot.Overall == OverallState.Protected ? interval : TimeSpan.FromMinutes(2));
+            var serverInterval = TimeSpan.FromSeconds(Math.Max(1, Math.Min(hb.IntervalSeconds, _state.HeartbeatIntervalSeconds)));
+            _nextServerSync = now + (serverInterval < DashboardSyncEvery ? serverInterval : DashboardSyncEvery);
         }
         catch (ApiException e)
         {
