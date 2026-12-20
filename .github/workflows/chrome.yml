@@ -1,0 +1,84 @@
+name: Chrome component
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "ccr-*"]
+    paths:
+      - "extension/**"
+      - ".github/workflows/chrome.yml"
+  pull_request:
+    paths:
+      - "extension/**"
+      - ".github/workflows/chrome.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chrome-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same pinned backend commit as build.yml: the extension takes the server's heads from it.
+  FILTERPHONE_BACKEND_COMMIT: "29e7dc0f3acf1a501a0dad2ffa35f811c348be49"
+  PLAYWRIGHT_VERSION: "1.63.0"
+
+jobs:
+  extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+
+      # The backend repository is private: this needs the BACKEND_REPO_TOKEN secret (docs/INSTALL.md, "CI
+      # secrets"). Only the heads file is checked out.
+      - name: Check out the server's heads from the FilterPhone backend (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: yeled-tov/filterphone
+          ref: ${{ env.FILTERPHONE_BACKEND_COMMIT }}
+          path: backend
+          token: ${{ secrets.BACKEND_REPO_TOKEN || github.token }}
+          persist-credentials: false
+          sparse-checkout: server/filterphone/engine/heads.json
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Model downloads (cached; every file is checked by SHA-256 anyway)
+        uses: actions/cache@v4
+        with:
+          path: extension/.cache
+          key: chrome-models-${{ hashFiles('extension/build.mjs') }}
+
+      - name: Chromium for the end-to-end test
+        run: |
+          npm install --no-save "playwright@${PLAYWRIGHT_VERSION}"
+          npx playwright install --with-deps chromium
+
+      - name: End-to-end test (the built extension in Chromium)
+        run: npm run test:e2e
+
+      - name: Package
+        run: node build.mjs --zip
+
+      - name: Upload the package (for the Chrome Web Store)
+        uses: actions/upload-artifact@v4
+        with:
+          name: filterphone-chrome
+          path: extension/filterphone-chrome.zip
+          retention-days: 30
+          if-no-files-found: error

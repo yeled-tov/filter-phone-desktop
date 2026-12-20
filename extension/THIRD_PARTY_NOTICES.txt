@@ -1,0 +1,43 @@
+Third-party components in the FilterPhone Chrome component
+==========================================================
+
+1) models/yunet.onnx (in the repository: models/yunet_dynamic.onnx)
+   YuNet face detector (face_detection_yunet_2023mar), OpenCV Zoo
+   https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+   From https://huggingface.co/opencv/face_detection_yunet (revision 3cc26e7f)
+   SHA-256 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4; FilterPhone changed only the
+   declared input size (any size instead of 640 x 640): SHA-256 ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0
+   License: MIT, Copyright (c) 2020 Shiqi Yu
+
+2) models/gender.onnx (in the repository: models/gender_mnv4s_160.onnx)
+   FilterPhone's gender classifier, trained by FilterPhone (training/README.md). Built from:
+   - MobileNetV4-Conv-Small ImageNet weights, timm/mobilenetv4_conv_small.e2400_r224_in1k
+     https://huggingface.co/timm/mobilenetv4_conv_small.e2400_r224_in1k (Apache License 2.0)
+   - FairFace (Karkkainen & Joo, WACV 2021), https://github.com/joojs/fairface
+     Creative Commons Attribution 4.0 International.
+   - Open Images V7 (Google), https://storage.googleapis.com/openimages/web/index.html
+     Images listed as Creative Commons Attribution 2.0; annotations Creative Commons Attribution 4.0.
+   - Soft labels from the ViT below (3) on the Open Images faces.
+   SHA-256 64dc6ac36d9b452f68c027d3d8443c7099ef06f7b8f4c6c262a1c4472ccb68ed
+
+3) models/gender_vit_int8.onnx (second opinion for unsure faces)
+   ViT image classifier fine-tuned for gender on FairFace: dima806/fairface_gender_image_detection
+   https://huggingface.co/dima806/fairface_gender_image_detection (Apache License 2.0)
+   ONNX int8 export: https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX (revision 8e291389)
+   SHA-256 bffd871d6e8ce462f201f252ab3558ee3ea6d8340e228978ea6ecb7ee7fe9424
+   Base model: google/vit-base-patch16-224-in21k (Apache License 2.0)
+   Training data: FairFace (Karkkainen & Joo, WACV 2021), Creative Commons Attribution 4.0 International.
+
+4) models/siglip.onnx (the whole-picture model, the same model as the FilterPhone server)
+   SigLIP 2 base, patch 32, 256 x 256 (Google): https://huggingface.co/google/siglip2-base-patch32-256
+   License: Apache License 2.0. Vision part, ONNX with 4-bit weights: vision_model_q4.onnx from
+   https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX (revision 7efccb86)
+   SHA-256 9e82237d9a1d89948502aff9df02129c28698d793e01f15f62e2267682615499
+   models/heads.json: FilterPhone's classifier on top of it (the server's), trained by FilterPhone.
+
+5) lib/ (ONNX Runtime Web 1.31.1)
+   https://github.com/microsoft/onnxruntime — MIT License, Copyright (c) Microsoft Corporation.
+
+The full license texts: MIT — https://opensource.org/license/mit ; Apache 2.0 —
+https://www.apache.org/licenses/LICENSE-2.0 ; CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/ ;
+CC BY 2.0 — https://creativecommons.org/licenses/by/2.0/

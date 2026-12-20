@@ -1,0 +1,25 @@
+/* Every image and video is blurred from the first paint until the on-device filter has checked it; the page's
+   text and layout are never held back. Blocked images keep their place but show a plain grey box. */
+html:not([data-fp-off]) img:not([data-fp-state="clean"]),
+html:not([data-fp-off]) input[type="image"]:not([data-fp-state="clean"]),
+html:not([data-fp-off]) video:not([data-fp-state="clean"]),
+html:not([data-fp-off]) [style*="url("]:not([data-fp-state="clean"]) {
+  filter: blur(28px) !important;
+}
+
+html:not([data-fp-off]) img[data-fp-state="blocked"],
+html:not([data-fp-off]) input[type="image"][data-fp-state="blocked"] {
+  object-position: -99999px -99999px !important;
+  background: #d9dde3 !important;
+  filter: none !important;
+}
+
+html:not([data-fp-off]) [style*="url("][data-fp-state="blocked"] {
+  background-image: none !important;
+  background-color: #d9dde3 !important;
+  filter: none !important;
+}
+
+html:not([data-fp-off]) video[data-fp-state="blocked"] {
+  visibility: hidden !important;
+}

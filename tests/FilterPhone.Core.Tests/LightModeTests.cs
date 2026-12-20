@@ -1,0 +1,181 @@
+using System.Net;
+using System.Text.Json;
+using FilterPhone.Core.Api;
+using FilterPhone.Core.Network;
+using FilterPhone.Core.Policy;
+using FilterPhone.Core.Status;
+
+namespace FilterPhone.Core.Tests;
+
+public class LightModeTests
+{
+    private static readonly Uri Base = new("https://api.filterphone.com");
+    private static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+    private const string Template = "https://api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxyz";
+
+    [Theory]
+    [InlineData(Template, true)]
+    [InlineData("https://API.filterphone.com/dns-query/7-abcdefghijklmnopqrstuvwx23", true)]
+    [InlineData("http://api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxyz", false)]       // not https
+    [InlineData("https://evil.example/dns-query/42-abcdefghijklmnopqrstuvwxyz", false)]             // other host
+    [InlineData("https://api.filterphone.com:8443/dns-query/42-abcdefghijklmnopqrstuvwxyz", false)] // other port
+    [InlineData("https://api.filterphone.com/dns-query/042-abcdefghijklmnopqrstuvwxyz", false)]     // leading zero
+    [InlineData("https://api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxy", false)]       // short mac
+    [InlineData("https://api.filterphone.com/dns-query/42-ABCDEFGHIJKLMNOPQRSTUVWXYZ", false)]      // not base32 lower
+    [InlineData("https://api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxyz?x=1", false)]
+    [InlineData("https://api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxyz{?dns}", false)]
+    [InlineData("https://u@api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxyz", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Only_our_own_dns_address_is_accepted(string? template, bool ok) =>
+        Assert.Equal(ok, SecureDns.IsValidTemplate(template, Base));
+
+    [Fact]
+    public void Query_is_a_standard_a_record_question()
+    {
+        var q = SecureDns.Query("api.filterphone.com.", 0x1234);
+        Assert.Equal(new byte[] { 0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0 }, q[..12]);
+        Assert.Equal((byte)3, q[12]);
+        Assert.Equal("api", System.Text.Encoding.ASCII.GetString(q, 13, 3));
+        Assert.Equal(new byte[] { 0, 0, 1, 0, 1 }, q[^5..]);
+        Assert.Throws<ArgumentException>(() => SecureDns.Query("a..b", 1));
+    }
+
+    private static byte[] Response(ushort id, params byte[][] answers)
+    {
+        var q = SecureDns.Query("example.com", id);
+        q[2] |= 0x80;                                   // QR: response
+        q[7] = (byte)answers.Length;                    // ANCOUNT
+        var msg = new List<byte>(q);
+        foreach (var a in answers)
+        {
+            msg.AddRange([0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, (byte)a.Length]);   // pointer, A, IN, TTL 60
+            msg.AddRange(a);
+        }
+        return [.. msg];
+    }
+
+    [Fact]
+    public void Answers_reads_ipv4_addresses_of_the_matching_response()
+    {
+        var r = SecureDns.Answers(Response(7, [93, 184, 216, 34], [0, 0, 0, 0]), 7);
+        Assert.Equal(new[] { IPAddress.Parse("93.184.216.34"), IPAddress.Any }, r);
+        Assert.Null(SecureDns.Answers(Response(7, [1, 2, 3, 4]), 8));             // other id
+        Assert.Null(SecureDns.Answers(SecureDns.Query("example.com", 7), 7));      // a question, not an answer
+        var cut = Response(7, [1, 2, 3, 4]);
+        Assert.Null(SecureDns.Answers(cut.AsSpan(0, cut.Length - 2), 7));         // truncated
+        Assert.Empty(SecureDns.Answers(Response(7), 7)!);                         // e.g. NXDOMAIN: no addresses
+    }
+
+    [Fact]
+    public void Chrome_light_policies_force_the_filtering_dns_and_keep_browsing_visible()
+    {
+        var p = MachinePolicies.ChromeLight(Template).ToDictionary(x => x.Name, x => x.Value);
+        Assert.Equal("secure", p["DnsOverHttpsMode"]);
+        Assert.Equal(Template, p["DnsOverHttpsTemplates"]);
+        Assert.Equal(1, p["IncognitoModeAvailability"]);
+        Assert.Equal(0, p["BrowserGuestModeEnabled"]);
+        Assert.Equal("direct", p["ProxyMode"]);
+        Assert.Contains(MachinePolicies.ChromeAll, x => x.Name == "DnsOverHttpsTemplates");
+    }
+
+    private static Dictionary<string, LayerCheck> LightOk() =>
+        Layers.All.ToDictionary(l => l, l => Layers.Light.Contains(l) ? new LayerCheck(l, CheckState.Ok, "ok", Now) : LayerCheck.Unknown(l));
+
+    private static EvaluationContext Light() => new(true, "active", false, true, Now) { Light = true };
+
+    [Fact]
+    public void Light_mode_is_protected_without_any_vpn_layer() =>
+        Assert.Equal(OverallState.Protected, ProtectionEvaluator.Evaluate(LightOk(), Light()));
+
+    [Theory]
+    [InlineData(Layers.SecureDns, CheckState.Failed, OverallState.FilteringTestFailed)]
+    [InlineData(Layers.ChromeExtension, CheckState.Failed, OverallState.FilteringTestFailed)]
+    [InlineData(Layers.ChromeOnly, CheckState.Failed, OverallState.AdminActionRequired)]
+    [InlineData(Layers.SecureDns, CheckState.Pending, OverallState.Connecting)]
+    [InlineData(Layers.ChromeExtension, CheckState.Pending, OverallState.Connecting)]
+    public void Light_mode_failures(string layer, CheckState state, OverallState expected)
+    {
+        var checks = LightOk();
+        checks[layer] = new LayerCheck(layer, state, "x", Now);
+        Assert.Equal(expected, ProtectionEvaluator.Evaluate(checks, Light()));
+    }
+
+    [Fact]
+    public void Light_and_vpn_layer_sets()
+    {
+        Assert.DoesNotContain(Layers.Tunnel, Layers.For(light: true));
+        Assert.Contains(Layers.SecureDns, Layers.For(light: true));
+        Assert.DoesNotContain(Layers.SecureDns, Layers.For(light: false));
+        Assert.Equal(Layers.All.Length, Layers.All.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Light_heartbeat_has_no_vpn_fields_and_reads_the_dns_address()
+    {
+        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
+            "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
+            "\"windows\": {\"chrome_only\": true, \"block_store\": true, \"dns\": {\"template\": \"" + Template + "\", \"client\": \"fpw42\"}}}"));
+        using var client = new FilterPhoneApiClient(Base, handler: handler);
+        var r = await client.HeartbeatAsync("tok", new HeartbeatReport
+        {
+            AppVersion = "1.0.0",
+            DeviceUid = "0123456789abcdef",
+            VpnState = "UP",
+            Windows = new WindowsReport("Protected", "Professional", "22631", 1_700_000_000,
+                new Dictionary<string, string> { ["secure_dns"] = "ok", ["chrome_extension"] = "ok" })
+            { Mode = "light" },
+        }, default);
+        Assert.Equal(Template, r.Controls!.DnsTemplate);
+        using var doc = JsonDocument.Parse(handler.Calls[0].Body!);
+        Assert.False(doc.RootElement.TryGetProperty("vpn", out _));
+        Assert.False(doc.RootElement.TryGetProperty("ca_installed", out _));
+        var win = doc.RootElement.GetProperty("windows");
+        Assert.Equal("light", win.GetProperty("mode").GetString());
+        Assert.Equal("ok", win.GetProperty("secure_dns").GetString());
+    }
+
+    [Theory]
+    [InlineData("\"https://evil.example/dns-query/42-abcdefghijklmnopqrstuvwxyz\"")]
+    [InlineData("5")]
+    [InlineData("null")]
+    public async Task A_foreign_or_malformed_dns_address_is_ignored(string template)
+    {
+        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
+            "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
+            "\"windows\": {\"chrome_only\": true, \"dns\": {\"template\": " + template + "}}}"));
+        using var client = new FilterPhoneApiClient(Base, handler: handler);
+        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef", VpnState = "UP" }, default);
+        Assert.Null(r.Controls!.DnsTemplate);
+    }
+}
+
+public class OurPolicyValueTests
+{
+    private static readonly Uri Base = new("https://api.filterphone.com");
+
+    private static PolicyValue Chrome(string name) => MachinePolicies.ChromeAll.Single(p => p.Name == name);
+
+    [Theory]
+    [InlineData("QuicAllowed", "0", true)]
+    [InlineData("QuicAllowed", "1", false)]
+    [InlineData("DnsOverHttpsMode", "off", true)]          // the VPN mode's value
+    [InlineData("DnsOverHttpsMode", "secure", true)]       // the light mode's value
+    [InlineData("DnsOverHttpsMode", "automatic", false)]
+    [InlineData("ProxyMode", "direct", true)]
+    [InlineData("ProxyMode", "system", false)]
+    [InlineData("IncognitoModeAvailability", "1", true)]
+    [InlineData("DnsOverHttpsTemplates", "https://api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxyz", true)]
+    [InlineData("DnsOverHttpsTemplates", "https://dns.google/dns-query", false)]
+    public void A_value_we_write_is_recognised_in_either_mode(string name, string value, bool ours) =>
+        Assert.Equal(ours, MachinePolicies.IsOurValue(Chrome(name), value, Base));
+
+    [Fact]
+    public void Absent_and_other_policies_are_not_ours()
+    {
+        Assert.False(MachinePolicies.IsOurValue(Chrome("QuicAllowed"), null, Base));
+        var store = MachinePolicies.Store[0];
+        Assert.True(MachinePolicies.IsOurValue(store, "1", Base));
+        Assert.False(MachinePolicies.IsOurValue(store, "0", Base));
+    }
+}

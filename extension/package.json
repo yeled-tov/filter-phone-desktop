@@ -1,0 +1,15 @@
+{
+  "name": "filterphone-chrome",
+  "private": true,
+  "type": "module",
+  "description": "FilterPhone in Chrome: on-device image filtering installed and managed by FilterPhone Desktop.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/unit.test.mjs",
+    "test:e2e": "node --test tests/e2e.test.mjs",
+    "test:gpu": "node --test tests/gpu.test.mjs"
+  },
+  "devDependencies": {
+    "onnxruntime-web": "1.31.1"
+  }
+}
