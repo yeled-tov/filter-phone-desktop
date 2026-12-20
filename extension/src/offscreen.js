@@ -13,7 +13,8 @@ import {
 } from "./decide.js";
 
 ort.env.wasm.wasmPaths = chrome.runtime.getURL("lib/");
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
+// One core is always left free for the page and the rest of the computer (a dual-core PC gets one thread).
+ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1;
 
 const MAX_FACES = 8;
 const CACHE_SIZE = 4000;

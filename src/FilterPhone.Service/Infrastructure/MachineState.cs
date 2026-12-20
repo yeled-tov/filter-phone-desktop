@@ -45,6 +45,16 @@ internal sealed class MachineState
     // Original values of the optional Windows toggles, kept so each can be restored exactly when turned off.
     public Dictionary<string, string?> DesktopExtraBackup { get; set; } = [];
     public bool AdBlockForcelistOwned { get; set; }               // we added the ad-blocking extension to Chrome's force-install list
+    public bool FilterExtensionOwned { get; set; }                // we added FilterPhone's picture filter to Chrome's force-install list
+
+    /// <summary>
+    /// The light mode (no VPN): Chrome resolves names through this PC's filtering DNS address and checks pictures
+    /// with FilterPhone's extension. Set when Chrome is switched over; the VPN pieces (network lock, tunnel,
+    /// certificate) are retired a minute later, once Chrome has read its new settings (<see cref="VpnRetired"/>).
+    /// </summary>
+    public bool LightMode { get; set; }
+    public DateTimeOffset? LightSince { get; set; }
+    public bool VpnRetired { get; set; }
     public PendingRegistration? Registration { get; set; }        // a registration waiting for the administrator
 
     private static readonly JsonSerializerOptions Options = new()

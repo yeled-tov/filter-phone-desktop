@@ -50,6 +50,7 @@ internal static class Cleanup
         // policy key afterwards finds nothing of ours left under it. force: true removes it even if the state
         // file was lost.
         failures += Step(log, "ad blocking extension", () => AdBlockEnforcer.RemoveAll(state, force: true));
+        failures += Step(log, "picture filter extension", () => FilterExtensionEnforcer.RemoveAll(state, force: true));
         failures += Step(log, "optional Windows blocks", () => DesktopExtrasEnforcer.RemoveAll(state));
         failures += await StepAsync(log, "browser restriction",
             () => new ChromeOnlyEnforcer(loggers.CreateLogger<ChromeOnlyEnforcer>()).RemoveAsync(state, CancellationToken.None)).ConfigureAwait(false);

@@ -560,7 +560,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _snapshot = s;
         _gotSnapshot = true;
         Rows.Clear();
-        foreach (var layer in Layers.All)
+        foreach (var layer in Layers.For(s.LightMode))
         {
             if (!s.Checks.TryGetValue(layer, out var c))
             {

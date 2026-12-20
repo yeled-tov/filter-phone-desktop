@@ -334,12 +334,18 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
     }
 
     private static IEnumerable<PolicyValue> AllMachinePolicies() =>
-        MachinePolicies.Chrome.Concat(MachinePolicies.Windows(Paths.DefaultAssociationsFile)).Concat(MachinePolicies.Store);
+        MachinePolicies.ChromeAll.Concat(MachinePolicies.Windows(Paths.DefaultAssociationsFile)).Concat(MachinePolicies.Store);
+
+    /// <summary>
+    /// The Chrome values this class owns: the VPN mode's (QUIC, DNS, proxy). In the light mode Chrome's DNS and
+    /// proxy settings belong to <see cref="SecureDnsEnforcer"/>, so nothing here may write them.
+    /// </summary>
+    private static IReadOnlyList<PolicyValue> ChromeFor(MachineState state) => state.LightMode ? [] : MachinePolicies.Chrome;
 
     private static void ApplyMachinePolicies(MachineState state)
     {
         File.WriteAllText(Paths.DefaultAssociationsFile, MachinePolicies.DefaultAssociations().ToString());
-        var wanted = MachinePolicies.Chrome.Concat(MachinePolicies.Windows(Paths.DefaultAssociationsFile));
+        var wanted = ChromeFor(state).Concat(MachinePolicies.Windows(Paths.DefaultAssociationsFile));
         if (Choices.BlockStore)
         {
             wanted = wanted.Concat(MachinePolicies.Store);
@@ -354,27 +360,44 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         }
         foreach (var v in wanted)
         {
-            using var key = Registry.LocalMachine.CreateSubKey(v.KeyPath, writable: true);
-            var id = v.KeyPath + "|" + v.Name;
-            if (!state.PolicyBackup.ContainsKey(id))
-            {
-                state.PolicyBackup[id] = key.GetValue(v.Name) is { } old ? Convert.ToString(old, CultureInfo.InvariantCulture) : null;
-            }
-            if (v.Kind == Core.Policy.RegistryValueKind.DWord)
-            {
-                key.SetValue(v.Name, Convert.ToInt32(v.Value, CultureInfo.InvariantCulture), Microsoft.Win32.RegistryValueKind.DWord);
-            }
-            else
-            {
-                key.SetValue(v.Name, (string)v.Value, Microsoft.Win32.RegistryValueKind.String);
-            }
+            SetWithBackup(state, v);
         }
         state.Save();
     }
 
-    public static bool MachinePoliciesApplied()
+    /// <summary>
+    /// Sets one machine policy value, first keeping what was there (once) so it can be restored exactly.
+    /// Returns true when the value changed. The caller saves the state.
+    /// </summary>
+    internal static bool SetWithBackup(MachineState state, PolicyValue v)
     {
-        foreach (var v in MachinePolicies.Chrome)
+        using var key = Registry.LocalMachine.CreateSubKey(v.KeyPath, writable: true);
+        var id = v.KeyPath + "|" + v.Name;
+        var current = key.GetValue(v.Name);
+        if (!state.PolicyBackup.ContainsKey(id))
+        {
+            state.PolicyBackup[id] = current is { } old ? Convert.ToString(old, CultureInfo.InvariantCulture) : null;
+        }
+        if (current is not null && Convert.ToString(current, CultureInfo.InvariantCulture) == Convert.ToString(v.Value, CultureInfo.InvariantCulture)
+            && key.GetValueKind(v.Name) == (v.Kind == Core.Policy.RegistryValueKind.DWord ? Microsoft.Win32.RegistryValueKind.DWord : Microsoft.Win32.RegistryValueKind.String))
+        {
+            return false;
+        }
+        if (v.Kind == Core.Policy.RegistryValueKind.DWord)
+        {
+            key.SetValue(v.Name, Convert.ToInt32(v.Value, CultureInfo.InvariantCulture), Microsoft.Win32.RegistryValueKind.DWord);
+        }
+        else
+        {
+            key.SetValue(v.Name, (string)v.Value, Microsoft.Win32.RegistryValueKind.String);
+        }
+        return true;
+    }
+
+    /// <summary>Every value in <paramref name="values"/> is set exactly so (what Chrome reads).</summary>
+    internal static bool AllSet(IEnumerable<PolicyValue> values)
+    {
+        foreach (var v in values)
         {
             using var key = Registry.LocalMachine.OpenSubKey(v.KeyPath);
             var current = key?.GetValue(v.Name);
@@ -385,6 +408,9 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         }
         return true;
     }
+
+    /// <summary>The VPN mode's Chrome values are in place.</summary>
+    public static bool MachinePoliciesApplied() => AllSet(MachinePolicies.Chrome);
 
     /// <summary>
     /// Restores a policy from backup; and when there is no backup (the state file was lost, which must never
@@ -400,10 +426,13 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
             return;
         }
         using var key = Registry.LocalMachine.OpenSubKey(v.KeyPath, writable: true);
-        if (key?.GetValue(v.Name) is { } cur
-            && Convert.ToString(cur, CultureInfo.InvariantCulture) == Convert.ToString(v.Value, CultureInfo.InvariantCulture))
+        var cur = key?.GetValue(v.Name);
+        // The light mode's DNS address differs per PC: ours is any address of this product's own DNS service.
+        var ours = cur is not null && (Convert.ToString(cur, CultureInfo.InvariantCulture) == Convert.ToString(v.Value, CultureInfo.InvariantCulture)
+            || (v.Name == "DnsOverHttpsTemplates" && cur is string t && Core.Network.SecureDns.IsValidTemplate(t, Core.ProductConfig.Current.ApiBaseUrl)));
+        if (ours)
         {
-            key.DeleteValue(v.Name, throwOnMissingValue: false);
+            key!.DeleteValue(v.Name, throwOnMissingValue: false);
         }
     }
 
@@ -427,7 +456,7 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
     }
 
     /// <summary>Restores one value we set to what it was before (or removes it if it did not exist).</summary>
-    private static void RestoreValue(MachineState state, PolicyValue v)
+    internal static void RestoreValue(MachineState state, PolicyValue v)
     {
         var id = v.KeyPath + "|" + v.Name;
         if (!state.PolicyBackup.Remove(id, out var old))

@@ -20,8 +20,8 @@ namespace FilterPhone.Service.Policy;
 internal static class AdBlockEnforcer
 {
     public const string ExtensionId = "ddkjiahejlhfcafbddmgiahcphecmpfh";   // uBlock Origin Lite (Chrome Web Store)
-    public const string ForcelistEntry = ExtensionId + ";https://clients2.google.com/service/update2/crx";
-    public const string ForcelistKey = MachinePolicies.ChromeKey + @"\ExtensionInstallForcelist";
+    public const string ForcelistEntry = ExtensionId + ";" + ChromeForcelist.StoreUpdateUrl;
+    public const string ForcelistKey = ChromeForcelist.Key;
     public const string ExtensionKey = MachinePolicies.ChromeKey + @"\3rdparty\extensions\" + ExtensionId;
     public const string PolicyKey = ExtensionKey + @"\policy";
 
@@ -55,31 +55,15 @@ internal static class AdBlockEnforcer
     }
 
     /// <summary>The force-install entries as Chrome reads them: "1", "2", … up to the first missing number.</summary>
-    internal static List<string> ReadForcelist()
-    {
-        using var key = Registry.LocalMachine.OpenSubKey(ForcelistKey);
-        var list = new List<string>();
-        for (var i = 1; key?.GetValue(Name(i)) is string entry; i++)
-        {
-            list.Add(entry);
-        }
-        return list;
-    }
+    internal static List<string> ReadForcelist() => ChromeForcelist.Read();
 
     private static string Name(int i) => i.ToString(CultureInfo.InvariantCulture);
-
-    private static bool IsOurs(string entry) =>
-        entry.Equals(ExtensionId, StringComparison.OrdinalIgnoreCase)
-        || entry.StartsWith(ExtensionId + ";", StringComparison.OrdinalIgnoreCase);
 
     private static bool Install(MachineState state, IReadOnlyList<string> sites)
     {
         var changed = false;
-        var list = ReadForcelist();
-        if (!list.Any(IsOurs))
+        if (ChromeForcelist.Add(ExtensionId))
         {
-            using var key = Registry.LocalMachine.CreateSubKey(ForcelistKey, writable: true);
-            key.SetValue(Name(list.Count + 1), ForcelistEntry, RegistryValueKind.String);
             state.AdBlockForcelistOwned = true;
             state.Save();
             changed = true;
@@ -135,32 +119,8 @@ internal static class AdBlockEnforcer
         {
             return false;
         }
-        var entries = ReadForcelist();
-        var remaining = entries.Where(e => !IsOurs(e)).ToList();
-        using (var key = Registry.LocalMachine.OpenSubKey(ForcelistKey, writable: true))
-        {
-            if (key is not null && remaining.Count != entries.Count)
-            {
-                // Re-pack only the run Chrome reads (1..n); anything after a pre-existing gap is left as it was.
-                for (var i = 1; i <= entries.Count; i++)
-                {
-                    key.DeleteValue(Name(i), throwOnMissingValue: false);
-                }
-                for (var i = 0; i < remaining.Count; i++)
-                {
-                    key.SetValue(Name(i + 1), remaining[i], RegistryValueKind.String);
-                }
-            }
-        }
+        ChromeForcelist.Remove(ExtensionId);
         Registry.LocalMachine.DeleteSubKeyTree(ExtensionKey, throwOnMissingSubKey: false);
-        // Don't leave an empty force-install list behind (so the Chrome policy key itself can be cleared on uninstall).
-        using (var forcelist = Registry.LocalMachine.OpenSubKey(ForcelistKey))
-        {
-            if (forcelist is not null && forcelist.ValueCount == 0 && forcelist.SubKeyCount == 0)
-            {
-                Registry.LocalMachine.DeleteSubKey(ForcelistKey, throwOnMissingSubKey: false);
-            }
-        }
         state.AdBlockForcelistOwned = false;
         state.Save();
         return true;

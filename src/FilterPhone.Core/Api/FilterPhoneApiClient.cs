@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -250,10 +251,17 @@ public sealed partial class FilterPhoneApiClient : IDisposable
             // chrome_only / block_store default to on when missing (never weaken those); the extra toggles are
             // opt-in, so a missing value means off.
             var extras = DesktopControls.ExtraNames.ToDictionary(n => n, n => Json.Bool(w, n) ?? false, StringComparer.Ordinal);
+            string? dns = null;
+            if (w.TryGetProperty("dns", out var d) && d.ValueKind == JsonValueKind.Object
+                && Json.String(d, "template") is var template && Network.SecureDns.IsValidTemplate(template, _base))
+            {
+                dns = template;
+            }
             controls = new DesktopControls(Json.Bool(w, "chrome_only") ?? true, Json.Bool(w, "block_store") ?? true, extras)
             {
                 BlockAds = Json.Bool(w, "block_ads") ?? false,
                 AdAllowSites = ParseSites(w),
+                DnsTemplate = dns,
             };
             var key = Json.String(w, "removal_key");
             removalKey = Removal.RemovalCode.IsValidKey(key) ? key : null;
@@ -272,6 +280,47 @@ public sealed partial class FilterPhoneApiClient : IDisposable
             RemovalKey = removalKey,
             PausedUntil = pausedUntil,
         };
+    }
+
+    /// <summary>
+    /// Asks this PC's filtering DNS address (light mode) for the A record of <paramref name="name"/>, the way Chrome
+    /// does (RFC 8484 POST). Returns the addresses (empty for NXDOMAIN); throws <see cref="ApiException"/> when the
+    /// address refuses the PC (403), the server cannot be reached, or the answer is not a DNS response.
+    /// </summary>
+    public async Task<IReadOnlyList<IPAddress>> ResolveSecureAsync(string template, string name, CancellationToken ct)
+    {
+        if (!Network.SecureDns.IsValidTemplate(template, _base))
+        {
+            throw new ApiException(ApiErrorKind.InvalidResponse, 0, null);
+        }
+        var id = (ushort)RandomNumberGenerator.GetInt32(1, 65536);
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(template));
+        req.Content = new ByteArrayContent(Network.SecureDns.Query(name, id));
+        req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/dns-message");
+        req.Headers.Accept.Clear();
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/dns-message"));
+        HttpResponseMessage res;
+        try
+        {
+            res = await _http.SendAsync(req, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+        }
+        catch (TaskCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw new ApiException(ApiErrorKind.Timeout, 0, null, e);
+        }
+        catch (HttpRequestException e)
+        {
+            throw new ApiException(ApiErrorKind.Network, 0, null, e);
+        }
+        using (res)
+        {
+            if (!res.IsSuccessStatusCode)
+            {
+                throw new ApiException(ApiException.FromStatus(res.StatusCode), (int)res.StatusCode, null);
+            }
+            var bytes = await res.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return Network.SecureDns.Answers(bytes, id) ?? throw new ApiException(ApiErrorKind.InvalidResponse, (int)res.StatusCode, null);
+        }
     }
 
     // ------------------------------------------------------------------ transport

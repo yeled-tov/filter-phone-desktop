@@ -33,6 +33,28 @@ public static class MachinePolicies
         new(ChromeKey, "ProxyMode", RegistryValueKind.Text, "direct"),
     ];
 
+    /// <summary>
+    /// The light mode (no VPN): Chrome resolves every name through this PC's own filtering DNS address (secure
+    /// DNS only — never a fallback to the provider's DNS), and the windows in which an extension cannot run
+    /// (Incognito, Guest) are turned off, so the on-device picture filter sees every page.
+    /// </summary>
+    public static IReadOnlyList<PolicyValue> ChromeLight(string dohTemplate) =>
+    [
+        new(ChromeKey, "DnsOverHttpsMode", RegistryValueKind.Text, "secure"),
+        new(ChromeKey, "DnsOverHttpsTemplates", RegistryValueKind.Text, dohTemplate),
+        // Secure DNS needs Chrome's own resolver.
+        new(ChromeKey, "BuiltInDnsClientEnabled", RegistryValueKind.DWord, 1),
+        // A proxy (set in Chrome or by an extension) would resolve names itself, outside the filtering DNS.
+        new(ChromeKey, "ProxyMode", RegistryValueKind.Text, "direct"),
+        // Extensions do not run in Incognito or Guest windows.
+        new(ChromeKey, "IncognitoModeAvailability", RegistryValueKind.DWord, 1),
+        new(ChromeKey, "BrowserGuestModeEnabled", RegistryValueKind.DWord, 0),
+    ];
+
+    /// <summary>Every Chrome value either mode may set (the template's value is only a placeholder here).</summary>
+    public static IReadOnlyList<PolicyValue> ChromeAll { get; } =
+        [.. Chrome, .. ChromeLight(string.Empty).Where(l => !Chrome.Any(c => c.Name == l.Name))];
+
     public static IReadOnlyList<PolicyValue> Windows(string defaultAssociationsPath) =>
     [
         // "Prevent non-admin users from installing packaged Windows apps" (Windows 10 1809+): stops a standard

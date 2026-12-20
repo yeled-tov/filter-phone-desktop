@@ -33,6 +33,21 @@ internal static class Choices
         }
     }
 
+    /// <summary>
+    /// This PC's own filtering DNS address for the light mode (from the server); null until the server sent one.
+    /// Checked again on every read, so only an address on the product's API host is ever given to Chrome.
+    /// </summary>
+    public static string? DnsTemplate
+    {
+        get
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(ServerKey);
+            return key?.GetValue("DnsTemplate") is string t && Core.Network.SecureDns.IsValidTemplate(t, Core.ProductConfig.Current.ApiBaseUrl)
+                ? t
+                : null;
+        }
+    }
+
     /// <summary>Stores the dashboard's values. Returns true when something changed.</summary>
     public static bool Save(DesktopControls controls)
     {
@@ -55,6 +70,11 @@ internal static class Choices
             Put(name, controls.Extra(name));
         }
         Put("BlockAds", controls.BlockAds);
+        // An older server sends no DNS address: keep the last one (it stays valid for this PC).
+        if (controls.DnsTemplate is { } dns && key.GetValue("DnsTemplate") as string != dns)
+        {
+            key.SetValue("DnsTemplate", dns, Microsoft.Win32.RegistryValueKind.String);
+        }
         var sites = controls.AdAllowSites.ToArray();
         if (key.GetValue("AdAllowSites") is not string[] currentSites || !currentSites.SequenceEqual(sites, StringComparer.Ordinal))
         {

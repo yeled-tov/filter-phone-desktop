@@ -47,6 +47,12 @@ public sealed partial class ProductConfig
     /// automatically. Empty on unsigned builds: an update is then detected and shown, but never run silently.</summary>
     public static string UpdatePublisher => MetaOf("UpdatePublisher");
 
+    /// <summary>
+    /// The Chrome Web Store ID of FilterPhone's picture filter for Chrome (extension/). Empty until it is published:
+    /// the light mode (no VPN) needs it, so until then every PC stays in the VPN mode.
+    /// </summary>
+    public static string FilterExtensionId => ExtensionId().IsMatch(MetaOf("FilterExtensionId")) ? MetaOf("FilterExtensionId") : string.Empty;
+
     private static string MetaOf(string key) => typeof(ProductConfig).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .FirstOrDefault(a => a.Key == "FilterPhone." + key)?.Value?.Trim() ?? string.Empty;
 
@@ -97,4 +103,7 @@ public sealed partial class ProductConfig
 
     [GeneratedRegex("^[0-9a-f]{64}$")]
     private static partial Regex Sha256Hex();
+
+    [GeneratedRegex("^[a-p]{32}$")]
+    private static partial Regex ExtensionId();
 }

@@ -64,6 +64,13 @@ internal sealed class ProtectionEngine(
     private static readonly TimeSpan VpnRefreshEvery = TimeSpan.FromHours(6);
     private static readonly TimeSpan RekeyAfterNoHandshake = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan RekeyMinInterval = TimeSpan.FromHours(6);
+    // The light mode: how often this PC's filtering DNS address is asked (proof that sites are filtered), how often
+    // the Chrome profiles are looked at for the picture filter, how long Chrome gets to read its new settings
+    // before the VPN comes down, and how long a Chrome profile may run without the filter before it is a failure.
+    private static readonly TimeSpan DnsProbeEvery = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ExtensionCheckEvery = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan ChromeReadsPolicies = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan ExtensionInstallGrace = TimeSpan.FromMinutes(30);
 
     private readonly ConcurrentDictionary<string, LayerCheck> _checks = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -82,6 +89,9 @@ internal sealed class ProtectionEngine(
     private DateTimeOffset _nextVpnRefresh = DateTimeOffset.MinValue;
     private DateTimeOffset _nextChromeVerify = DateTimeOffset.MinValue;
     private DateTimeOffset _nextRegistrationCheck = DateTimeOffset.MinValue;
+    private DateTimeOffset _nextDnsProbe = DateTimeOffset.MinValue;
+    private DateTimeOffset _nextExtensionCheck = DateTimeOffset.MinValue;
+    private DateTimeOffset? _extensionMissingSince;
     private (Catalog Catalog, DateTimeOffset At)? _catalog;
     private DateTimeOffset? _staleSince;
     private DateTimeOffset? _noHandshakeSince;
@@ -155,7 +165,7 @@ internal sealed class ProtectionEngine(
                 // The machine slept (or the clock jumped): re-check everything now instead of trusting old results.
                 log.LogInformation("Resume or clock change detected; re-verifying");
                 _staleSince = null;
-                _nextDataProbe = _nextServerSync = _nextVerify = DateTimeOffset.MinValue;
+                _nextDataProbe = _nextServerSync = _nextVerify = _nextDnsProbe = _nextExtensionCheck = DateTimeOffset.MinValue;
             }
             lastWall = now;
         }
@@ -191,6 +201,13 @@ internal sealed class ProtectionEngine(
             {
                 await ServerSyncAsync(token, vpn, tunnelOk: false, now, ct).ConfigureAwait(false);
             }
+            return;
+        }
+
+        // The light mode (no VPN): Chrome filters sites through this PC's filtering DNS and pictures on the PC.
+        if (_state.LightMode)
+        {
+            await LightTickAsync(token, vpn, now, ct).ConfigureAwait(false);
             return;
         }
 
@@ -231,6 +248,218 @@ internal sealed class ProtectionEngine(
 
         // 5. Chrome-only enforcement (after the network protection is in place).
         await EnsureChromeOnlyAsync(now, ct).ConfigureAwait(false);
+
+        // 6. Moving to the light mode, once this build has the picture filter for Chrome and the server gave this PC
+        // its filtering DNS address. Everything is prepared and proven while the VPN still protects the PC.
+        if (FilterExtensionEnforcer.Available && Choices.DnsTemplate is { } template)
+        {
+            await PrepareLightAsync(template, now, ct).ConfigureAwait(false);
+        }
+    }
+
+    // ------------------------------------------------------------------ light mode (no VPN)
+
+    /// <summary>
+    /// Still in the VPN mode: install the picture filter in Chrome and prove this PC's filtering DNS address answers.
+    /// Only when both hold does Chrome switch to the filtering DNS (<see cref="MachineState.LightMode"/>); the VPN
+    /// stays up until Chrome has read that (<see cref="LightTickAsync"/>), so there is no moment without filtering.
+    /// </summary>
+    private async Task PrepareLightAsync(string template, DateTimeOffset now, CancellationToken ct)
+    {
+        try
+        {
+            FilterExtensionEnforcer.Apply(_state, paused: false, log);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            log.LogWarning(e, "Light mode: the picture filter could not be set up in Chrome; retrying");
+            return;
+        }
+        CheckExtension(now);
+        if (!_checks.TryGetValue(Layers.ChromeExtension, out var ext) || ext.State != CheckState.Ok)
+        {
+            return;         // Chrome has not installed it yet: stay on the VPN
+        }
+        if (now >= _nextDnsProbe && !await ProbeSecureDnsAsync(template, now, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+        if (!_checks.TryGetValue(Layers.SecureDns, out var dns) || dns.State != CheckState.Ok)
+        {
+            return;
+        }
+        SecureDnsEnforcer.Apply(_state, template);
+        _state.LightMode = true;
+        _state.LightSince = now;
+        _state.VpnRetired = false;
+        _state.Save();
+        _nextChromeVerify = DateTimeOffset.MinValue;
+        log.LogInformation("Switching to the light mode: Chrome now resolves through the filtering DNS and checks pictures on this PC; "
+            + "the VPN is retired in {Seconds} seconds", (int)ChromeReadsPolicies.TotalSeconds);
+    }
+
+    private async Task LightTickAsync(string token, VpnSettings vpn, DateTimeOffset now, CancellationToken ct)
+    {
+        var template = Choices.DnsTemplate;
+        try
+        {
+            if (template is not null && SecureDnsEnforcer.Apply(_state, template))
+            {
+                log.LogInformation("Light mode: Chrome's filtering DNS settings were (re)applied");
+            }
+            FilterExtensionEnforcer.Apply(_state, paused: false, log);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            log.LogWarning(e, "Light mode: Chrome settings could not be applied; retrying next tick");
+        }
+
+        // The VPN pieces come down once Chrome had time to read its new settings (and stay down: re-checked each tick).
+        if (_state.LightSince is not { } since || now - since >= ChromeReadsPolicies)
+        {
+            await RetireVpnAsync(ct).ConfigureAwait(false);
+        }
+
+        CheckExtension(now);
+        if (template is null)
+        {
+            Set(Layers.SecureDns, CheckState.Failed, "no_dns_address");
+        }
+        else if (!SecureDnsEnforcer.Applied(template))
+        {
+            Set(Layers.SecureDns, CheckState.Failed, "policy_missing");
+        }
+        else if (now >= _nextDnsProbe)
+        {
+            await ProbeSecureDnsAsync(template, now, ct).ConfigureAwait(false);
+        }
+        if (_checks.TryGetValue(Layers.SecureDns, out var d) && d.State == CheckState.Ok
+            && _checks.TryGetValue(Layers.ChromeExtension, out var x) && x.State == CheckState.Ok && _state.ProtectedSince is null)
+        {
+            _state.ProtectedSince = now;
+            _state.Save();
+        }
+
+        if (now >= _nextServerSync && _apiBackoff.CanAttempt(now))
+        {
+            await ServerSyncAsync(token, vpn, tunnelOk: false, now, ct).ConfigureAwait(false);
+        }
+        await EnsureChromeOnlyAsync(now, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes what only the VPN mode needs: the network lock first (so nothing can leave the PC offline), then the
+    /// tunnel service, then the filtering certificate. Idempotent; a step that fails is retried on the next tick.
+    /// </summary>
+    private async Task RetireVpnAsync(CancellationToken ct)
+    {
+        var lockPresent = false;
+        try
+        {
+            lockPresent = WfpKillSwitch.InstalledFilterCount() > 0;
+        }
+        catch (Exception e) when (e is WfpException or DllNotFoundException)
+        {
+            log.LogWarning("Light mode: could not read the network lock ({Message})", e.Message);
+        }
+        if (_state.VpnRetired && !lockPresent && !TunnelController.IsInstalled() && _state.TrustedCaThumbprints.Count == 0)
+        {
+            return;
+        }
+        RemoveStrayLock("light_mode");
+        _state.NetworkLockEnabled = false;
+        _killSwitchPlanHash = null;
+        try
+        {
+            await tunnel.UninstallAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is TunnelException or IOException or InvalidOperationException or TimeoutException
+                                      or System.ComponentModel.Win32Exception)
+        {
+            log.LogWarning("Light mode: the tunnel service could not be removed yet ({Error})", e.Message);
+            _state.Save();
+            return;
+        }
+        try
+        {
+            if (_state.TrustedCaThumbprints.Count > 0)
+            {
+                trust.Remove(_state.TrustedCaThumbprints);
+                _state.TrustedCaThumbprints = [];
+            }
+        }
+        catch (System.Security.Cryptography.CryptographicException e)
+        {
+            log.LogWarning(e, "Light mode: the filtering certificate could not be removed yet");
+            _state.Save();
+            return;
+        }
+        if (!_state.VpnRetired)
+        {
+            log.LogInformation("Light mode: the VPN, the network lock and the filtering certificate are no longer used and were removed");
+        }
+        _state.VpnRetired = true;
+        _state.Save();
+        foreach (var layer in Layers.Vpn.Except(Layers.Light))
+        {
+            _checks.TryRemove(layer, out _);
+        }
+        _lastHandshake = null;
+    }
+
+    /// <summary>Whether Chrome installed the picture filter (in at least one profile; no profile yet is fine).</summary>
+    private void CheckExtension(DateTimeOffset now)
+    {
+        if (now < _nextExtensionCheck)
+        {
+            return;
+        }
+        _nextExtensionCheck = now + ExtensionCheckEvery;
+        if (!FilterExtensionEnforcer.PolicyPresent())
+        {
+            Set(Layers.ChromeExtension, CheckState.Failed, "policy_missing");
+            return;
+        }
+        var (profiles, with) = FilterExtensionEnforcer.InstalledIn();
+        if (profiles == 0 || with > 0)
+        {
+            _extensionMissingSince = null;
+            Set(Layers.ChromeExtension, CheckState.Ok, profiles == 0 ? "no_chrome_profile_yet" : with == profiles ? "installed" : "installed_some");
+            return;
+        }
+        _extensionMissingSince ??= now;
+        var late = now - _extensionMissingSince > ExtensionInstallGrace;
+        Set(Layers.ChromeExtension, late ? CheckState.Failed : CheckState.Pending, late ? "not_installed_in_chrome" : "not_installed_yet");
+    }
+
+    /// <summary>Asks this PC's filtering DNS address for the API host, as Chrome would. True when it answered.</summary>
+    private async Task<bool> ProbeSecureDnsAsync(string template, DateTimeOffset now, CancellationToken ct)
+    {
+        _nextDnsProbe = now + DnsProbeEvery;
+        try
+        {
+            using var api = CreateApi();
+            var answers = await api.ResolveSecureAsync(template, ProductConfig.Current.ApiBaseUrl.Host, ct).ConfigureAwait(false);
+            if (answers.Count > 0 && !answers.Any(a => a.Equals(IPAddress.Any)))
+            {
+                Set(Layers.SecureDns, CheckState.Ok, "answers");
+                return true;
+            }
+            Set(Layers.SecureDns, CheckState.Failed, "no_answer");
+        }
+        catch (ApiException e)
+        {
+            if (e.IsTransient)
+            {
+                _nextDnsProbe = now + TimeSpan.FromMinutes(1);
+                Set(Layers.SecureDns, CheckState.Pending, "unreachable");
+            }
+            else
+            {
+                Set(Layers.SecureDns, CheckState.Failed, e.Kind is ApiErrorKind.Forbidden or ApiErrorKind.Unauthorized ? "refused" : "invalid_answer");
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ kill switch
@@ -313,7 +542,11 @@ internal sealed class ProtectionEngine(
         tunnel.Stop();                      // stop the tunnel (keeps config; a later Start re-arms it)
         try
         {
-            await chromeOnly.RemoveAsync(_state, ct).ConfigureAwait(false);   // browser restriction + Store block off
+            await chromeOnly.RemoveAsync(_state, ct).ConfigureAwait(false);   // browser restriction + Store block + Chrome settings off
+            if (_state.FilterExtensionOwned)
+            {
+                FilterExtensionEnforcer.Apply(_state, paused: true, log);     // picture filter stays installed, stands down
+            }
             DesktopExtrasEnforcer.RemoveAll(_state);                          // optional Windows blocks off
             AdBlockEnforcer.RemoveAll(_state);                                // ad-blocking extension off
             _state.Save();
@@ -324,6 +557,8 @@ internal sealed class ProtectionEngine(
         }
         Set(Layers.KillSwitch, CheckState.Pending, "paused");
         Set(Layers.Tunnel, CheckState.Pending, "paused");
+        Set(Layers.SecureDns, CheckState.Pending, "paused");
+        Set(Layers.ChromeExtension, CheckState.Pending, "paused");
     }
 
     // ------------------------------------------------------------------ tunnel
@@ -760,8 +995,8 @@ internal sealed class ProtectionEngine(
         {
             log.LogWarning(e, "Ad blocking settings could not be applied; retrying next tick");
         }
-        Set(Layers.ChromePolicy, ChromeOnlyEnforcer.MachinePoliciesApplied() ? CheckState.Ok : CheckState.Pending,
-            ChromeOnlyEnforcer.MachinePoliciesApplied() ? "applied" : "not_applied");
+        Set(Layers.ChromePolicy, ChromePoliciesApplied() ? CheckState.Ok : CheckState.Pending,
+            ChromePoliciesApplied() ? "applied" : "not_applied");
         if (!_policyBackoff.CanAttempt(now))
         {
             return;
@@ -775,7 +1010,7 @@ internal sealed class ProtectionEngine(
             {
                 var applied = await chromeOnly.ApplyAsync(_state, ct).ConfigureAwait(false);
                 Set(Layers.ChromeOnly, applied.State, applied.Code);
-                Set(Layers.ChromePolicy, ChromeOnlyEnforcer.MachinePoliciesApplied() ? CheckState.Ok : CheckState.Failed, "applied");
+                Set(Layers.ChromePolicy, ChromePoliciesApplied() ? CheckState.Ok : CheckState.Failed, "applied");
                 if (applied.State is CheckState.Failed or CheckState.Unsupported)
                 {
                     var store = await chromeOnly.VerifyStoreAsync(_state, applied, ct).ConfigureAwait(false);
@@ -806,6 +1041,10 @@ internal sealed class ProtectionEngine(
             _policyBackoff.Failed(now);
         }
     }
+
+    /// <summary>Chrome's settings for the current mode are in place.</summary>
+    private bool ChromePoliciesApplied() =>
+        _state.LightMode ? SecureDnsEnforcer.Applied(Choices.DnsTemplate) : ChromeOnlyEnforcer.MachinePoliciesApplied();
 
     // ------------------------------------------------------------------ enrolment (from the UI)
 
@@ -1275,12 +1514,15 @@ internal sealed class ProtectionEngine(
     private HeartbeatReport BuildHeartbeat(DateTimeOffset now)
     {
         var tunnelOk = _checks.TryGetValue(Layers.Tunnel, out var t) && t.State == CheckState.Ok;
-        var layers = Layers.All.ToDictionary(l => l, l => StateWord(_checks.TryGetValue(l, out var c) ? c.State : CheckState.Unknown),
-            StringComparer.Ordinal);
+        var layers = Layers.For(_state.LightMode).ToDictionary(l => l,
+            l => StateWord(_checks.TryGetValue(l, out var c) ? c.State : CheckState.Unknown), StringComparer.Ordinal);
         return new HeartbeatReport
         {
             Windows = new WindowsReport(_snapshot.Overall.ToString(), WindowsInfo.EditionId, WindowsInfo.Build,
-                _state.ProtectedSince?.ToUnixTimeSeconds(), layers),
+                _state.ProtectedSince?.ToUnixTimeSeconds(), layers)
+            {
+                Mode = _state.LightMode ? "light" : "vpn",
+            },
             WantRemovalKey = !SecretStore.Has(SecretStore.RemovalKey),
             AppVersion = ProductConfig.Version,
             DeviceUid = _state.DeviceUid,
@@ -1310,6 +1552,7 @@ internal sealed class ProtectionEngine(
             _state.TunnelEverVerified || _tunnelUpThisRun, _apiReachable, DateTimeOffset.UtcNow)
         {
             Registration = _state.Enrolled ? null : _state.Registration?.Status,
+            Light = _state.LightMode,
         };
         var reg = _state.Enrolled ? null : _state.Registration;
         var paused = _pausedUntil is { } pu && DateTimeOffset.UtcNow < pu;
@@ -1317,6 +1560,7 @@ internal sealed class ProtectionEngine(
         {
             Overall = paused ? OverallState.Paused : ProtectionEvaluator.Evaluate(checks, ctx),
             PausedUntil = paused ? _pausedUntil : null,
+            LightMode = _state.LightMode,
             Checks = checks,
             DeviceId = _state.DeviceId,
             DeviceName = _state.DeviceName,

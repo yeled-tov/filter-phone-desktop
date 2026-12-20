@@ -25,9 +25,20 @@ public static class Layers
     public const string ChromeOnly = "chrome_only";      // other browsers blocked by Windows application control
     public const string ChromePolicy = "chrome_policy";  // Chrome machine policies (QUIC, DoH, proxy) applied
     public const string StoreBlock = "store_block";      // Microsoft Store app blocked (optional, chosen at install)
+    // The light mode (no VPN): sites through the filtering DNS in Chrome, pictures checked inside Chrome.
+    public const string SecureDns = "secure_dns";        // Chrome's secure-DNS policy set + this PC's DNS address answers
+    public const string ChromeExtension = "chrome_extension";   // the on-device picture filter is installed in Chrome
 
-    public static readonly string[] All =
+    /// <summary>The VPN mode's layers (the filtering happens on the server).</summary>
+    public static readonly string[] Vpn =
         [Enrollment, Tunnel, ServerPath, KillSwitch, CaTrust, Interception, ImagePath, ChromeOnly, ChromePolicy, StoreBlock];
+
+    /// <summary>The light mode's layers.</summary>
+    public static readonly string[] Light = [Enrollment, SecureDns, ChromeExtension, ChromeOnly, ChromePolicy, StoreBlock];
+
+    public static readonly string[] All = [.. Vpn, SecureDns, ChromeExtension];
+
+    public static IReadOnlyList<string> For(bool light) => light ? Light : Vpn;
 }
 
 public sealed record LayerCheck(string Layer, CheckState State, string Code, DateTimeOffset? CheckedAt)
@@ -69,6 +80,8 @@ public sealed record ProtectionSnapshot
     public DateTimeOffset? ProtectedSince { get; init; }
     /// <summary>When Overall is Paused: the moment the dashboard-set maintenance pause ends; null otherwise.</summary>
     public DateTimeOffset? PausedUntil { get; init; }
+    /// <summary>The light mode: no VPN; pictures are checked inside Chrome and sites through the filtering DNS.</summary>
+    public bool LightMode { get; init; }
     public string Version { get; init; } = ProductConfig.Version;
     public string WindowsEdition { get; init; } = string.Empty;
     public string WindowsBuild { get; init; } = string.Empty;

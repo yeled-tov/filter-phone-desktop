@@ -10,6 +10,9 @@ public sealed record EvaluationContext(
 {
     /// <summary>"pending" / "rejected" while a registration waits for the administrator; otherwise null.</summary>
     public string? Registration { get; init; }
+
+    /// <summary>The light mode (no VPN): judged by <see cref="Layers.Light"/>, not by the tunnel.</summary>
+    public bool Light { get; init; }
 }
 
 /// <summary>
@@ -24,7 +27,7 @@ public static class ProtectionEvaluator
     /// <summary>Layers proven by periodic end-to-end probes; their results expire.</summary>
     private static readonly HashSet<string> PeriodicLayers =
         [Status.Layers.ServerPath, Status.Layers.Interception, Status.Layers.ImagePath, Status.Layers.ChromeOnly,
-         Status.Layers.StoreBlock];
+         Status.Layers.StoreBlock, Status.Layers.SecureDns, Status.Layers.ChromeExtension];
 
     private static readonly string[] VerifiedLayers =
         [Status.Layers.Tunnel, Status.Layers.ServerPath, Status.Layers.KillSwitch, Status.Layers.CaTrust,
@@ -58,6 +61,10 @@ public static class ProtectionEvaluator
         if (ctx.ServerStatus is { Length: > 0 } s && s != "active")
         {
             return OverallState.DeviceInactive;
+        }
+        if (ctx.Light)
+        {
+            return EvaluateLight(Get, Fresh);
         }
 
         // Fail-closed setup must be complete before anything else can be called protection.
@@ -105,8 +112,37 @@ public static class ProtectionEvaluator
         {
             return OverallState.Connecting;
         }
-        // Device-control layers: each must be proven, or be a known limitation of this Windows edition.
-        var device = new[] { Fresh(Status.Layers.ChromeOnly), Fresh(Status.Layers.StoreBlock) };
+        return DeviceControls(Fresh);
+    }
+
+    /// <summary>
+    /// The light mode: sites (secure DNS in Chrome) and pictures (the filter inside Chrome) must both be proven,
+    /// and Chrome must be the only browser — another browser would have neither.
+    /// </summary>
+    private static OverallState EvaluateLight(Func<string, LayerCheck> get, Func<string, CheckState> fresh)
+    {
+        var dns = fresh(Status.Layers.SecureDns);
+        var extension = fresh(Status.Layers.ChromeExtension);
+        if (dns == CheckState.Failed || extension == CheckState.Failed)
+        {
+            return OverallState.FilteringTestFailed;
+        }
+        if (get(Status.Layers.ChromeOnly).State == CheckState.Failed || get(Status.Layers.ChromePolicy).State == CheckState.Failed
+            || get(Status.Layers.StoreBlock).State == CheckState.Failed)
+        {
+            return OverallState.AdminActionRequired;
+        }
+        if (dns != CheckState.Ok || extension != CheckState.Ok || fresh(Status.Layers.ChromePolicy) != CheckState.Ok)
+        {
+            return OverallState.Connecting;
+        }
+        return DeviceControls(fresh);
+    }
+
+    /// <summary>Device-control layers: each must be proven, or be a known limitation of this Windows edition.</summary>
+    private static OverallState DeviceControls(Func<string, CheckState> fresh)
+    {
+        var device = new[] { fresh(Status.Layers.ChromeOnly), fresh(Status.Layers.StoreBlock) };
         if (device.All(s => s == CheckState.Ok))
         {
             return OverallState.Protected;

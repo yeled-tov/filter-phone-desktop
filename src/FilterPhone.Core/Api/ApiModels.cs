@@ -82,11 +82,21 @@ public sealed record DesktopControls(bool ChromeOnly, bool BlockStore, IReadOnly
 
     /// <summary>Sites where the extension does not block ads (server: ad_allow_sites); hostnames only.</summary>
     public IReadOnlyList<string> AdAllowSites { get; init; } = [];
+
+    /// <summary>
+    /// This PC's own filtering DNS address for the light mode (server: windows.dns.template), already checked to be
+    /// on the product's API host (<see cref="Network.SecureDns.IsValidTemplate"/>); null when not sent or not valid.
+    /// </summary>
+    public string? DnsTemplate { get; init; }
 }
 
 /// <summary>What the PC verified, per protection layer, for the dashboard (server: heartbeat "windows").</summary>
 public sealed record WindowsReport(string Overall, string Edition, string Build, long? ProtectedSince,
-    IReadOnlyDictionary<string, string> Layers);
+    IReadOnlyDictionary<string, string> Layers)
+{
+    /// <summary>"light" (no VPN: filtering inside Chrome and through the filtering DNS) or "vpn".</summary>
+    public string Mode { get; init; } = "vpn";
+}
 
 /// <summary>
 /// What the desktop client reports in a heartbeat. Only fields the server keeps
@@ -114,23 +124,28 @@ public sealed record HeartbeatReport
 
     internal Dictionary<string, object?> ToJsonBody()
     {
-        var vpn = new Dictionary<string, object?> { ["state"] = VpnState, ["reconnects"] = Reconnects, ["data_fails"] = DataFails };
-        AddIf(vpn, "handshake_age_s", HandshakeAgeSeconds);
-        AddIf(vpn, "always_on", TunnelAutoStart);
-        AddIf(vpn, "lockdown", KillSwitchActive);
-        AddIf(vpn, "error", Truncate(VpnError));
-        AddIf(vpn, "data_ok", DataOk);
-        AddIf(vpn, "data_error", Truncate(DataError));
-        AddIf(vpn, "data_fail_age_s", DataFailAgeSeconds);
         var body = new Dictionary<string, object?>
         {
             ["app_version"] = AppVersion,
             ["device_uid"] = DeviceUid,
             ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            ["vpn"] = vpn,
         };
+        // The light mode has no tunnel and no filtering certificate: nothing to report about them (an empty
+        // report would read as "VPN down" on the server).
+        if (Windows?.Mode != "light")
+        {
+            var vpn = new Dictionary<string, object?> { ["state"] = VpnState, ["reconnects"] = Reconnects, ["data_fails"] = DataFails };
+            AddIf(vpn, "handshake_age_s", HandshakeAgeSeconds);
+            AddIf(vpn, "always_on", TunnelAutoStart);
+            AddIf(vpn, "lockdown", KillSwitchActive);
+            AddIf(vpn, "error", Truncate(VpnError));
+            AddIf(vpn, "data_ok", DataOk);
+            AddIf(vpn, "data_error", Truncate(DataError));
+            AddIf(vpn, "data_fail_age_s", DataFailAgeSeconds);
+            body["vpn"] = vpn;
+            AddIf(body, "ca_installed", CaInstalled);
+        }
         AddIf(body, "policy_version", PolicyVersion);
-        AddIf(body, "ca_installed", CaInstalled);
         if (Windows is { } w)
         {
             var win = new Dictionary<string, object?>
@@ -138,6 +153,7 @@ public sealed record HeartbeatReport
                 ["overall"] = Truncate(w.Overall),
                 ["edition"] = Truncate(w.Edition),
                 ["build"] = Truncate(w.Build),
+                ["mode"] = w.Mode == "light" ? "light" : "vpn",
             };
             AddIf(win, "protected_since", w.ProtectedSince);
             foreach (var (layer, state) in w.Layers)
