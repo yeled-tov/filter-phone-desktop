@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using FilterPhone.Service.Native;
 using FilterPhone.Service.Policy;
 
 namespace FilterPhone.Windows.Tests;
@@ -12,8 +11,8 @@ public class ChromeRestartTests
     {
         using var self = Process.GetCurrentProcess();
         var clock = Stopwatch.StartNew();
-        Assert.Equal(Win32.IDTIMEOUT, ChromeRestart.Tell((uint)self.SessionId, TimeSpan.FromSeconds(2)));
-        Assert.InRange(clock.Elapsed.TotalSeconds, 1, 20);
+        Assert.True(ChromeRestart.Tell((uint)self.SessionId, TimeSpan.FromSeconds(2)));
+        Assert.InRange(clock.Elapsed.TotalSeconds, 1.5, 20);       // it was on the screen for its time, then went away by itself
     }
 
     [Fact]

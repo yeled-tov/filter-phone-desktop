@@ -136,7 +136,6 @@ internal static unsafe partial class Win32
     public const uint MB_TOPMOST = 0x40000;
     public const uint MB_RIGHT = 0x80000;
     public const uint MB_RTLREADING = 0x100000;
-    public const uint IDTIMEOUT = 32000;
 
     [LibraryImport("wtsapi32.dll", EntryPoint = "WTSSendMessageW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]

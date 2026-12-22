@@ -132,8 +132,11 @@ internal static unsafe class ChromeRestart
         }
     }
 
-    /// <summary>Tells the user in that session what is about to happen, and waits for OK or for the time to pass.</summary>
-    internal static uint Tell(uint session, TimeSpan time)
+    /// <summary>
+    /// Tells the user in that session what is about to happen, and waits for OK or for the time to pass (Windows reports
+    /// both as OK). False when it could not be shown.
+    /// </summary>
+    internal static bool Tell(uint session, TimeSpan time)
     {
         const string Title = "FilterPhone";
         const string Message = "הסינון של FilterPhone מתחיל לפעול.\n\n"
@@ -141,9 +144,7 @@ internal static unsafe class ChromeRestart
             + "אם אתם באמצע כתיבה בכרום — סיימו ולחצו אישור. בלי תשובה זה יקרה לבד בעוד דקה.";
         return Win32.WTSSendMessage(IntPtr.Zero, session, Title, (uint)Title.Length * sizeof(char), Message, (uint)Message.Length * sizeof(char),
             Win32.MB_ICONINFORMATION | Win32.MB_SETFOREGROUND | Win32.MB_TOPMOST | Win32.MB_RIGHT | Win32.MB_RTLREADING,
-            (uint)time.TotalSeconds, out var response, wait: true)
-            ? response
-            : 0;
+            (uint)time.TotalSeconds, out _, wait: true);
     }
 
     /// <summary>Runs this program in the user's session as that user, and returns how it ended.</summary>
