@@ -145,7 +145,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsWaiting => !IsRejected;
     public string PendingTitle => IsRejected ? "הבקשה לא אושרה" : "הבקשה נשלחה!";
     public string PendingMessage => _snapshot?.Registration?.Message is { Length: > 0 } m ? m
-        : IsRejected ? "הבקשה לא אושרה. אפשר לשלוח בקשה חדשה." : "הבקשה התקבלה ומחכה לאישור. נעדכן ברגע שהחיבור ייפתח.";
+        : IsRejected ? "הבקשה לא אושרה. אפשר לשלוח בקשה חדשה." : "הבקשה התקבלה ומחכה לאישור. נעדכן ברגע שהיא תאושר.";
     public string PendingWho => _snapshot?.Registration is { } r ? $"{r.Name} · {r.Phone}" : string.Empty;
     public string PendingLevel => _snapshot?.Registration is { Level: > 0 } r ? "רמת סינון: " + Registration.LevelName(r.Level) : string.Empty;
     public IReadOnlyList<string> PendingOptions => _snapshot?.Registration is { } r ? Registration.TitlesOf(r.Options) : [];
@@ -181,7 +181,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>What the program is still downloading by itself (nothing for the user to do).</summary>
     public string SetupNote => _snapshot is not { } s ? string.Empty
         : s.InstallingChrome ? "מוריד ומתקין את Google Chrome. זה קורה לבד ולוקח כמה דקות."
-        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות (כ-150MB). השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום. עד שזה מסתיים אתרים לא נפתחים."
+        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות (כ-150MB). השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום."
         : string.Empty;
     public bool HasSetupNote => SetupNote.Length > 0;
     public Brush StateColor => _snapshot?.Overall switch

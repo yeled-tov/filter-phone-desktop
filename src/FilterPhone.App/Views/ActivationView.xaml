@@ -20,7 +20,7 @@
           <TextBlock Style="{StaticResource FieldLabel}" Text="שם המחשב (לא חובה)"/>
           <TextBox Text="{Binding DeviceName, UpdateSourceTrigger=PropertyChanged}" MaxLength="60" AutomationProperties.Name="שם המחשב"/>
           <TextBlock Style="{StaticResource Hint}" Margin="2,0,2,14"
-                     Text="נשלחים לשרת רק המפתח הציבורי של החיבור, שם המחשב ומזהה אקראי של ההתקנה. לא נשלחים סיסמאות, היסטוריית גלישה או קבצים."/>
+                     Text="בהפעלה נשלחים לשרת רק הקוד, שם המחשב ומזהה אקראי של ההתקנה. לא נשלחים סיסמאות, היסטוריית גלישה או קבצים."/>
           <Button Style="{StaticResource FilledButton}" Content="הפעלה" Command="{Binding ActivateCommand}" IsDefault="True" Margin="0"/>
         </StackPanel>
       </Border>

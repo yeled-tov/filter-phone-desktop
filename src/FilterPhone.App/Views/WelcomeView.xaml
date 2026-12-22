@@ -40,7 +40,7 @@
       </Button>
 
       <TextBlock Style="{StaticResource Hint}" TextAlignment="Center" Margin="8,16,8,0"
-                 Text="ההצטרפות: ממלאים פרטים ובוחרים מה לחסום ← הבקשה מגיעה אלינו ← אחרי הסדרת התשלום החיבור נפתח, והמחשב מתחבר לבד."/>
+                 Text="ההצטרפות: ממלאים פרטים ובוחרים מה לחסום ← הבקשה מגיעה אלינו ← אחרי הסדרת התשלום הסינון מופעל במחשב לבד."/>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

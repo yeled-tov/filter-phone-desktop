@@ -57,7 +57,7 @@
         <!-- ============================ 1. details -->
         <StackPanel Visibility="{Binding IsDetails, Converter={StaticResource Visible}}">
           <TextBlock Style="{StaticResource Title}" Text="הפרטים שלכם"/>
-          <TextBlock Style="{StaticResource Hint}" FontSize="14" Margin="0,4,0,14" Text="כדי שנוכל לחזור אליכם ולפתוח את החיבור."/>
+          <TextBlock Style="{StaticResource Hint}" FontSize="14" Margin="0,4,0,14" Text="כדי שנוכל לחזור אליכם ולהפעיל את הסינון."/>
           <Border Style="{StaticResource CardBorder}">
             <StackPanel>
               <TextBlock Style="{StaticResource FieldLabel}" Text="שם מלא"/>
@@ -239,7 +239,7 @@
               <TextBlock Style="{StaticResource CardTitle}" Text="מה קורה אחרי השליחה?" Margin="0,0,0,8"/>
               <TextBlock Text="1. הבקשה מגיעה אלינו עם כל מה שבחרתם."/>
               <TextBlock Text="2. נחזור אליכם להסדרת התשלום."/>
-              <TextBlock Text="3. אחרי האישור החיבור נפתח — והמחשב מתחבר לבד וחסימת הגלישה מופעלת."/>
+              <TextBlock Text="3. אחרי האישור הסינון מופעל לבד: כרום מתקין את רכיב הסינון, ודפדפנים אחרים נחסמים."/>
             </StackPanel>
           </Border>
         </StackPanel>
