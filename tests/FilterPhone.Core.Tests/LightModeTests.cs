@@ -41,6 +41,32 @@ public class LightModeTests
         Assert.Throws<ArgumentException>(() => SecureDns.Query("a..b", 1));
     }
 
+    private static ProtectionSnapshot Snapshot(OverallState overall, string layer, CheckState state, string code) => new()
+    {
+        Overall = overall,
+        Checks = new Dictionary<string, LayerCheck> { [layer] = new(layer, state, code, Now) },
+    };
+
+    [Theory]
+    [InlineData(OverallState.Protected, "no_chrome_profile_yet", true)]
+    [InlineData(OverallState.Protected, "not_installed_yet", true)]
+    [InlineData(OverallState.ProtectedWithLimitations, "not_installed_in_chrome", true)]
+    [InlineData(OverallState.Protected, "installed", false)]
+    [InlineData(OverallState.Paused, "not_installed_yet", false)]
+    [InlineData(OverallState.NotEnrolled, "not_installed_yet", false)]
+    [InlineData(OverallState.DeviceInactive, "not_installed_yet", false)]
+    public void The_app_opens_chrome_only_while_the_picture_filter_waits_for_it(OverallState overall, string code, bool open) =>
+        Assert.Equal(open, Snapshot(overall, Layers.ChromeExtension, CheckState.Pending, code).ChromeMustOpen);
+
+    [Fact]
+    public void Chrome_is_not_opened_while_it_is_being_installed()
+    {
+        var s = Snapshot(OverallState.Protected, Layers.ChromeOnly, CheckState.Pending, "chrome_installing");
+        Assert.True(s.InstallingChrome);
+        Assert.False(s.ChromeMustOpen);
+        Assert.DoesNotContain("InstallingChrome", JsonSerializer.Serialize(s), StringComparison.OrdinalIgnoreCase);
+    }
+
     private static byte[] Response(ushort id, params byte[][] answers)
     {
         var q = SecureDns.Query("example.com", id);

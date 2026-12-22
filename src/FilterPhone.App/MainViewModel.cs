@@ -81,6 +81,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _busy;
     private bool _serviceReachable = true;
     private bool _supportEdited;
+    private readonly ChromeOpener _chrome = new();
 
     public MainViewModel()
     {
@@ -178,6 +179,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string StateExplanation => _snapshot is null ? string.Empty : Texts.StateExplanation(_snapshot.Overall);
     public string ServerMessage => _snapshot?.ServerMessage ?? string.Empty;
     public bool HasServerMessage => ServerMessage.Length > 0 && _snapshot?.Overall == OverallState.DeviceInactive;
+
+    /// <summary>What the program is still downloading by itself (nothing for the user to do).</summary>
+    public string SetupNote => _snapshot is not { } s ? string.Empty
+        : s.InstallingChrome ? "מוריד ומתקין את Google Chrome. זה קורה לבד ולוקח כמה דקות."
+        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות (כ-150MB). השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום."
+        : string.Empty;
+    public bool HasSetupNote => SetupNote.Length > 0;
     public Brush StateColor => _snapshot?.Overall switch
     {
         OverallState.Protected => Green,
@@ -268,6 +276,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (r.Ok)
             {
                 Apply(ServiceClient.ParseSnapshot(r.Data));
+                _chrome.Ensure(_snapshot?.ChromeMustOpen == true);
             }
             SetReachable(true, Texts.ServiceDown);
         }
@@ -589,6 +598,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                      nameof(LevelLine), nameof(IsRejected), nameof(IsWaiting), nameof(PendingTitle), nameof(PendingMessage),
                      nameof(PendingWho), nameof(PendingLevel), nameof(PendingOptions), nameof(HasPendingOptions),
                      nameof(PendingNote), nameof(HasPendingNote), nameof(PendingChecked), nameof(UpdateState),
+                     nameof(SetupNote), nameof(HasSetupNote),
                  })
         {
             Changed(p);

@@ -91,6 +91,24 @@ public sealed record ProtectionSnapshot
     public FilterPhone.Core.Update.UpdateState Update { get; init; } = FilterPhone.Core.Update.UpdateState.Unknown;
     public string? UpdateVersion { get; init; }
     public DateTimeOffset GeneratedAt { get; init; } = DateTimeOffset.UtcNow;
+
+    /// <summary>Google Chrome is being downloaded and installed right now.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool InstallingChrome => Active && Has(Layers.ChromeOnly, "chrome_installing");
+
+    /// <summary>
+    /// Chrome was told to install the picture filter but has not yet: it downloads it only while it is open, so the
+    /// app opens Chrome for the user.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ChromeMustOpen => Active && !InstallingChrome
+        && (Has(Layers.ChromeExtension, "no_chrome_profile_yet") || Has(Layers.ChromeExtension, "not_installed_yet")
+            || Has(Layers.ChromeExtension, "not_installed_in_chrome"));
+
+    private bool Active => Overall is not (OverallState.NotEnrolled or OverallState.AwaitingApproval
+        or OverallState.RegistrationRejected or OverallState.DeviceInactive or OverallState.Paused);
+
+    private bool Has(string layer, string code) => Checks.TryGetValue(layer, out var c) && c.Code == code;
 }
 
 /// <summary>

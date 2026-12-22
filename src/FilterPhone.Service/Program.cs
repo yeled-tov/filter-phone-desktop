@@ -16,6 +16,7 @@ using Microsoft.Extensions.Logging;
 //   --remove-network-lock  remove only the fail-closed network filters (recovery)
 //   --status | --verify | --diagnostics | --enroll   talk to the running service (see Ipc/CliClient.cs)
 //   --removal-status | --authorize-removal CODE      the uninstaller's removal-code check (see Ipc/RemovalCli.cs)
+//   --install-chrome      download and install Google Chrome if the PC has none (see Policy/ChromeInstaller.cs)
 //   --version
 if (args.Length == 1 && args[0] == "--version")
 {
@@ -48,6 +49,13 @@ if (args.Length == 1 && args[0] is "--cleanup" or "--remove-network-lock")
     });
     return await Cleanup.RunAsync(loggers, networkLockOnly).ConfigureAwait(false);
 }
+if (args.Length == 1 && args[0] == "--install-chrome")
+{
+    using var loggers = LoggerFactory.Create(b => b.AddSimpleConsole());
+    var result = await ChromeInstaller.EnsureAsync(loggers.CreateLogger("ChromeInstaller"), CancellationToken.None).ConfigureAwait(false);
+    Console.WriteLine("Google Chrome: " + result);
+    return ChromeInstaller.Ok(result) ? 0 : 1;      // a failure is not fatal: the service tries again
+}
 if (args.Length == 1 && args[0] == "--removal-status")
 {
     return RemovalCli.Status();
@@ -63,7 +71,7 @@ if (args.Length >= 1 && args[0] is "--status" or "--verify" or "--enroll" or "--
 if (args.Length > 0 || !WindowsServiceHelpers.IsWindowsService())
 {
     Console.Error.WriteLine("FilterPhone.Service runs as the 'FilterPhoneService' Windows service.");
-    Console.Error.WriteLine("Maintenance: --status | --verify | --diagnostics | --enroll | --cleanup | --remove-network-lock | --removal-status | --authorize-removal CODE | --version");
+    Console.Error.WriteLine("Maintenance: --status | --verify | --diagnostics | --enroll | --install-chrome | --cleanup | --remove-network-lock | --removal-status | --authorize-removal CODE | --version");
     return 2;
 }
 

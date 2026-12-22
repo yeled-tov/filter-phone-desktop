@@ -92,6 +92,8 @@ internal sealed class ProtectionEngine(
     private DateTimeOffset _nextDnsProbe = DateTimeOffset.MinValue;
     private DateTimeOffset _nextExtensionCheck = DateTimeOffset.MinValue;
     private DateTimeOffset? _extensionMissingSince;
+    private readonly Backoff _chromeBackoff = new([TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(30), TimeSpan.FromHours(2)]);
+    private Task<ChromeInstallResult>? _chromeInstall;      // Google Chrome is being downloaded and installed
     private (Catalog Catalog, DateTimeOffset At)? _catalog;
     private DateTimeOffset? _staleSince;
     private DateTimeOffset? _noHandshakeSince;
@@ -407,7 +409,11 @@ internal sealed class ProtectionEngine(
         _lastHandshake = null;
     }
 
-    /// <summary>Whether Chrome installed the picture filter (in at least one profile; no profile yet is fine).</summary>
+    /// <summary>
+    /// Whether Chrome installed the picture filter (in at least one profile). Before Chrome was ever opened there is no
+    /// profile: nothing to filter in the light mode, but not enough to give up the VPN — the first minutes in Chrome
+    /// would run without the picture filter while Chrome downloads it.
+    /// </summary>
     private void CheckExtension(DateTimeOffset now)
     {
         if (now < _nextExtensionCheck)
@@ -421,10 +427,16 @@ internal sealed class ProtectionEngine(
             return;
         }
         var (profiles, with) = FilterExtensionEnforcer.InstalledIn();
-        if (profiles == 0 || with > 0)
+        if (profiles == 0)
         {
             _extensionMissingSince = null;
-            Set(Layers.ChromeExtension, CheckState.Ok, profiles == 0 ? "no_chrome_profile_yet" : with == profiles ? "installed" : "installed_some");
+            Set(Layers.ChromeExtension, _state.LightMode ? CheckState.Ok : CheckState.Pending, "no_chrome_profile_yet");
+            return;
+        }
+        if (with > 0)
+        {
+            _extensionMissingSince = null;
+            Set(Layers.ChromeExtension, CheckState.Ok, with == profiles ? "installed" : "installed_some");
             return;
         }
         _extensionMissingSince ??= now;
@@ -997,6 +1009,11 @@ internal sealed class ProtectionEngine(
         }
         Set(Layers.ChromePolicy, ChromePoliciesApplied() ? CheckState.Ok : CheckState.Pending,
             ChromePoliciesApplied() ? "applied" : "not_applied");
+        if (InstallingChrome(now, ct))
+        {
+            Set(Layers.ChromeOnly, CheckState.Pending, "chrome_installing");
+            return;
+        }
         if (!_policyBackoff.CanAttempt(now))
         {
             return;
@@ -1040,6 +1057,52 @@ internal sealed class ProtectionEngine(
             Set(Layers.ChromeOnly, CheckState.Failed, "error");
             _policyBackoff.Failed(now);
         }
+    }
+
+    /// <summary>
+    /// Without Chrome the PC has no allowed browser: install it (in the background, so the loop keeps running) and
+    /// retry with a back-off. True while an installation is running.
+    /// </summary>
+    private bool InstallingChrome(DateTimeOffset now, CancellationToken ct)
+    {
+        if (_chromeInstall is { } running)
+        {
+            if (!running.IsCompleted)
+            {
+                return true;
+            }
+            _chromeInstall = null;
+            if (running.IsCompletedSuccessfully && ChromeInstaller.Ok(running.Result))
+            {
+                _chromeBackoff.Succeeded();
+                _policyBackoff.Succeeded();                         // apply and check the browser rules now
+                _nextChromeVerify = _nextExtensionCheck = DateTimeOffset.MinValue;
+            }
+            else
+            {
+                if (running.Exception is { } e)
+                {
+                    log.LogWarning(e, "Installing Google Chrome failed");
+                }
+                _chromeBackoff.Failed(now);
+            }
+        }
+        if (!Choices.ChromeOnly || !_chromeBackoff.CanAttempt(now) || ChromeOnlyEnforcer.FindChrome() is not null)
+        {
+            return false;
+        }
+        _chromeInstall = Task.Run(async () =>
+        {
+            try
+            {
+                return await ChromeInstaller.EnsureAsync(log, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                Wake();
+            }
+        }, ct);
+        return true;
     }
 
     /// <summary>Chrome's settings for the current mode are in place.</summary>

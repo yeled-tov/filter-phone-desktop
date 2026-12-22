@@ -77,14 +77,18 @@ Name: "desktopicon"; Description: "יצירת קיצור דרך על שולחן 
 ; 1. Install the official WireGuard tunnel service silently (DO_NOT_LAUNCH), after verifying its signature.
 Filename: "msiexec.exe"; Parameters: "/i ""{tmp}\wireguard.msi"" /qn /norestart DO_NOT_LAUNCH=1"; \
   StatusMsg: "מתקין את רכיב ה-VPN (WireGuard)…"; Check: WireGuardMsiTrusted; Flags: waituntilterminated
-; 2. Register and start the FilterPhone protection service.
+; 2. FilterPhone allows only Google Chrome: when the PC has none, download it from Google and install it (the
+;    service checks Google's signature first). Without internet right now the service tries again later.
+Filename: "{app}\{#ServiceExe}"; Parameters: "--install-chrome"; \
+  StatusMsg: "מוריד ומתקין את Google Chrome (כמה דקות)…"; Check: ChromeNeeded; Flags: runhidden waituntilterminated
+; 3. Register and start the FilterPhone protection service.
 Filename: "{sys}\sc.exe"; Parameters: "create {#ServiceName} binPath= ""{app}\{#ServiceExe}"" start= auto DisplayName= ""FilterPhone Protection Service"""; \
   StatusMsg: "מתקין את שירות ההגנה…"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""שירות ההגנה של FilterPhone: מחזיק את חיבור ה-VPN, חסימת הגלישה מחוץ לסינון ותעודת הסינון."""; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failure {#ServiceName} reset= 86400 actions= restart/5000/restart/15000/restart/60000"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failureflag {#ServiceName} 1"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden waituntilterminated
-; 3. Offer to open the app so the user can join the service (or enter an activation code).
+; 4. Offer to open the app so the user can join the service (or enter an activation code).
 Filename: "{app}\{#AppExe}"; Description: "פתיחת FilterPhone והצטרפות לשירות"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
@@ -138,7 +142,8 @@ begin
     'סינון. נשמר נתיב התאוששות, והחסימה מוסרת בהסרת התוכנה.');
   ConsentPage.Add(
     'הגבלת הדפדפנים ל-Google Chrome בלבד (AppLocker). Microsoft Edge ודפדפנים אחרים ייחסמו למשתמש הרגיל. ' +
-    'רכיבי Windows, Chrome ועדכוניו ימשיכו לפעול. ב-Windows Home דפדפן אחר שנפתח נסגר מיד.');
+    'רכיבי Windows, Chrome ועדכוניו ימשיכו לפעול. ב-Windows Home דפדפן אחר שנפתח נסגר מיד. ' +
+    'אם Chrome לא מותקן הוא יורד מ-Google ומותקן לבד, ואחרי ההפעלה מותקן בו תוסף סינון התמונות של FilterPhone.');
   ConsentPage.Add(
     'חסימת חנות Microsoft (Microsoft Store), כדי שלא יותקנו ממנה דפדפנים, משחקים ואפליקציות. ' +
     'החנות נחסמת מראש ב-Windows Pro ומעלה, ובכל מהדורה היא נסגרת מיד אם נפתחת.');
@@ -203,6 +208,23 @@ begin
   Result := True;
 end;
 
+// Chrome installed for all users, as the service looks for it (ChromeOnlyEnforcer.FindChrome).
+function ChromeInstalled(): Boolean;
+var
+  Path: String;
+begin
+  Result := RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe', '', Path)
+    and FileExists(RemoveQuotes(Path));
+  if not Result then
+    Result := FileExists(ExpandConstant('{commonpf64}\Google\Chrome\Application\chrome.exe'))
+      or FileExists(ExpandConstant('{commonpf32}\Google\Chrome\Application\chrome.exe'));
+end;
+
+function ChromeNeeded(): Boolean;
+begin
+  Result := ConsentPage.Values[2] and not ChromeInstalled();
+end;
+
 procedure WriteConsent();
 begin
   RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop\Consent', 'CertificateTrust', Integer(ConsentPage.Values[0]));
@@ -226,7 +248,7 @@ begin
     Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(1500);
     WriteConsent();
-    if not EditionOk then
+    if (not EditionOk) and (not WizardSilent()) then      // the silent automatic upgrade must never wait for a click
       MsgBox('זוהתה מהדורת Windows Home. הסינון ברשת (VPN, חסימת גלישה, סינון תמונות) יפעל במלואו. ' +
              'במהדורה זו דפדפנים אחרים וחנות Microsoft לא נחסמים מראש, אלא נסגרים מיד כשהם נפתחים. ' +
              'התוכנה תציג זאת כמגבלה.',

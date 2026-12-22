@@ -209,6 +209,21 @@ public sealed class ScreenshotTests
             });
             Render(vm, "10-status-limited", 1000);
 
+            // Right after activation: Chrome is open and downloads the picture filter by itself.
+            vm = new MainViewModel();
+            vm.ApplyForPreview(new ProtectionSnapshot
+            {
+                Overall = OverallState.Protected,
+                Checks = Checks(CheckState.Ok, (Layers.ChromeExtension, CheckState.Pending, "not_installed_yet")),
+                DeviceId = 44,
+                LevelName = "מחמיר",
+                LastVerified = DateTimeOffset.UtcNow.AddMinutes(-1),
+                WindowsEdition = "Professional",
+                WindowsBuild = "22631",
+            });
+            Assert.True(vm.HasSetupNote);
+            Render(vm, "12-status-chrome-downloads-filter", 1000);
+
             var removal = new RemovalWindow();
             var content = (FrameworkElement)removal.Content!;
             removal.Content = null;
@@ -231,6 +246,23 @@ public sealed class ScreenshotTests
         });
         Assert.True(errors.Messages.Count == 0, "Binding errors:\n" + string.Join("\n", errors.Messages.Take(20)));
         Assert.True(File.Exists(Path.Combine(OutDir, "05-register-summary.png")));
+    }
+
+    [Fact]
+    public void Chrome_is_opened_once_and_only_when_it_must_download_the_filter()
+    {
+        var opened = 0;
+        var running = false;
+        var chrome = new ChromeOpener(() => running, () => opened++);
+        chrome.Ensure(needed: false);
+        Assert.Equal(0, opened);
+        chrome.Ensure(needed: true);
+        chrome.Ensure(needed: true);                                 // closed by the user: not opened again
+        Assert.Equal(1, opened);
+
+        running = true;                                              // already open: nothing to do
+        new ChromeOpener(() => running, () => opened++).Ensure(needed: true);
+        Assert.Equal(1, opened);
     }
 
     [Fact]

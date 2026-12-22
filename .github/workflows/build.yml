@@ -244,6 +244,41 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Installer was not produced at $exe." }
           (Get-Item $exe).Length | ForEach-Object { Write-Host "Installer size: $([math]::Round($_/1MB,1)) MB" }
 
+      # The whole promise of the installer, on a real Windows without Chrome: one silent run leaves Chrome, the
+      # VPN component and a running service; removing it leaves nothing of ours behind.
+      - name: Install and uninstall end to end (PC without Chrome)
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          function Find-Chrome { "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          $uninstall = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          Get-ItemProperty $uninstall -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Google Chrome' -and $_.PSChildName -like '{*}' } | ForEach-Object {
+            Start-Process msiexec.exe -ArgumentList '/x', $_.PSChildName, '/qn', '/norestart' -Wait
+          }
+          if (Find-Chrome) { throw "Chrome could not be removed from the runner, so this check would prove nothing." }
+
+          $log = "$env:RUNNER_TEMP\fp-setup.log"
+          $p = Start-Process installer\output\FilterPhone-Desktop-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "Setup failed ($($p.ExitCode))." }
+          $chrome = Find-Chrome
+          if (-not $chrome) { Get-Content $log -Tail 60; throw "The installer did not install Google Chrome." }
+          Write-Host "Chrome installed by our installer: $((Get-Item $chrome).VersionInfo.ProductVersion)"
+          if (-not (Test-Path "$env:ProgramFiles\WireGuard\wireguard.exe")) { throw "WireGuard is missing." }
+          (Get-Service FilterPhoneService).WaitForStatus('Running', '00:00:30')
+          Write-Host "FilterPhone service: $((Get-Service FilterPhoneService).Status)"
+
+          $dir = "$env:ProgramFiles\FilterPhone Desktop"
+          # The uninstaller continues in a copy of itself: wait for the service to be gone, not for the process.
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          foreach ($i in 1..60) { if (-not (Get-Service FilterPhoneService -ErrorAction SilentlyContinue) -and -not (Test-Path "$dir\FilterPhone.Service.exe")) { break }; Start-Sleep 1 }
+          if (Get-Service FilterPhoneService -ErrorAction SilentlyContinue) { throw "The service is still installed." }
+          if (Test-Path "$dir\FilterPhone.Service.exe") { throw "Program files were left behind." }
+          foreach ($key in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\FilterPhone Desktop') {
+            if (Test-Path $key) { Get-ChildItem $key -Recurse | Out-String | Write-Host; throw "Left behind after uninstall: $key" }
+          }
+          Write-Host "Uninstall left no service, files or Chrome policies."
+
       - name: Sign the installer
         if: ${{ env.CODE_SIGN_PFX_BASE64 != '' }}
         env:
