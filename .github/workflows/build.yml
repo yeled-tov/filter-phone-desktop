@@ -8,6 +8,7 @@ on:
       - "src/**"
       - "tests/**"
       - "installer/**"
+      - "recovery/**"
       - "*.slnx"
       - "Directory.*.props"
       - "global.json"
@@ -18,6 +19,7 @@ on:
       - "src/**"
       - "tests/**"
       - "installer/**"
+      - "recovery/**"
       - ".github/workflows/build.yml"
 
 permissions:
@@ -321,6 +323,33 @@ jobs:
           }
           if (Get-Service 'WireGuard*' -ErrorAction SilentlyContinue) { throw "A WireGuard service was left behind." }
           Write-Host "Uninstall left nothing of ours: no service, program, WireGuard, data folder, shortcuts or Chrome policies."
+
+      # For a PC where a removal was interrupted; run the way a person runs them (Windows PowerShell 5.1).
+      - name: Recovery scripts
+        shell: powershell
+        run: |
+          $chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+          $product = 'HKLM:\SOFTWARE\FilterPhone Desktop'
+          New-Item -Force "$chrome\URLBlocklist", "$chrome\ExtensionInstallForcelist", $product | Out-Null
+          Set-ItemProperty "$chrome\URLBlocklist" '1' 'example.com'
+          Set-ItemProperty "$chrome\URLBlocklist" '2' '*'
+          Set-ItemProperty $product 'BrowsingHeld' 1 -Type DWord
+          powershell -ExecutionPolicy Bypass -File recovery\FilterPhone-Recover-Internet.ps1
+          if ($LASTEXITCODE -ne 0) { throw "FilterPhone-Recover-Internet.ps1 failed ($LASTEXITCODE)." }
+          $left = Get-Item "$chrome\URLBlocklist"
+          if ($left.ValueCount -ne 1 -or $left.GetValue('1') -ne 'example.com') { throw "Only our own entry should have been removed." }
+
+          Set-ItemProperty "$chrome\URLBlocklist" '2' '*'
+          Set-ItemProperty $product 'BrowsingHeld' 1 -Type DWord
+          Set-ItemProperty $chrome 'DnsOverHttpsMode' 'secure'
+          Set-ItemProperty "$chrome\ExtensionInstallForcelist" '1' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;https://example.invalid/update'
+          Set-ItemProperty "$chrome\ExtensionInstallForcelist" '2' 'bdelejpiohldkkkffacgmkiocgfocnen;https://clients2.google.com/service/update2/crx'
+          Set-ItemProperty "$chrome\ExtensionInstallForcelist" '3' 'ohahllgiabjaoigichmmfljhkcfikeof;https://clients2.google.com/service/update2/crx'
+          powershell -ExecutionPolicy Bypass -File recovery\FilterPhone-Clean-Policies.ps1
+          if ((Get-Item "$chrome\URLBlocklist").ValueCount -ne 1 -or (Get-Item "$chrome\ExtensionInstallForcelist").ValueCount -ne 1) { throw "Chrome lists: ours should be gone and the others kept." }
+          if ($null -ne (Get-Item $chrome).GetValue('DnsOverHttpsMode') -or (Test-Path $product)) { throw "Values of ours were left." }
+          Remove-Item "$chrome\URLBlocklist", "$chrome\ExtensionInstallForcelist" -Recurse
+          Write-Host "The recovery scripts removed ours and nothing else."
 
       - name: Sign the installer
         if: ${{ env.CODE_SIGN_PFX_BASE64 != '' }}

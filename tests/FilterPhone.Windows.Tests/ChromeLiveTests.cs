@@ -21,7 +21,9 @@ namespace FilterPhone.Windows.Tests;
 [Collection("wfp")]
 public sealed class ChromeLiveTests : IDisposable
 {
-    private const string Blocked = "ERR_BLOCKED_BY_ADMINISTRATOR";
+    private const string Opened = "";
+    private const string Held = "net::ERR_BLOCKED_BY_ADMINISTRATOR";
+    private const string NoSuchName = "net::ERR_NAME_NOT_RESOLVED";
     private static readonly NullLogger Log = NullLogger.Instance;
     private readonly string _profile = Directory.CreateTempSubdirectory("fp-chrome-").FullName;
     private readonly RegistryBackup _forcelist = new(ChromeForcelist.Key);
@@ -83,16 +85,15 @@ public sealed class ChromeLiveTests : IDisposable
         AdBlockEnforcer.Apply(_state, Log);
         var port = await StartChromeAsync();
 
-        await Until("sites are held", 40, async () => (await PageTextAsync(port, "https://example.com/")).Contains(Blocked, StringComparison.Ordinal));
-        await Until("Chrome installed the picture filter", 180, () => Task.FromResult(Installed(ProductConfig.FilterExtensionId)));
-        await Until("Chrome installed the ad blocker", 60, () => Task.FromResult(Installed(AdBlockEnforcer.ExtensionId)));
-        Assert.Contains(Blocked, await PageTextAsync(port, "https://example.com/"), StringComparison.Ordinal);
+        await Until("sites are held", 40, () => OpenAsync(port, "https://example.com/"), Held);
+        await Until("Chrome installed the picture filter", 180, () => Installed(ProductConfig.FilterExtensionId), "installed");
+        await Until("Chrome installed the ad blocker", 60, () => Installed(AdBlockEnforcer.ExtensionId), "installed");
+        Assert.Equal(Held, await OpenAsync(port, "https://example.com/"));
 
         // Chrome alone would notice only at its next policy check, up to 15 minutes later.
         BrowsingHold.Set(hold: false, Log);
         ChromePolicyRefresh.Notify(Log);
-        await Until("browsing opened in the running Chrome", 40,
-            async () => (await PageTextAsync(port, "https://example.com/")).Contains("Example Domain", StringComparison.Ordinal));
+        await Until("browsing opened in the running Chrome", 40, () => OpenAsync(port, "https://example.com/"), Opened);
 
         foreach (var id in new[] { ProductConfig.FilterExtensionId, AdBlockEnforcer.ExtensionId })
         {
@@ -104,17 +105,14 @@ public sealed class ChromeLiveTests : IDisposable
         // An address nobody answers on stands in for our DNS server: Chrome must not fall back to the PC's own DNS.
         SecureDnsEnforcer.Apply(_state, "https://127.0.0.1:9/dns-query/1-aaaaaaaaaaaaaaaaaaaaaaaaaa");
         ChromePolicyRefresh.Notify(Log);
-        await Until("Chrome asks only our DNS address", 40, async () =>
-        {
-            var text = await PageTextAsync(port, "https://www.iana.org/?" + Guid.NewGuid().ToString("N"));
-            return text.Contains("ERR_NAME_NOT_RESOLVED", StringComparison.Ordinal) || text.Contains("DNS_PROBE", StringComparison.Ordinal);
-        });
+        await Until("Chrome asks only our DNS address", 40, () => OpenAsync(port, "https://www.iana.org/"), NoSuchName);
     }
 
-    private bool Installed(string extensionId)
+    private Task<string> Installed(string extensionId)
     {
         var folder = Path.Combine(_profile, "Default", "Extensions", extensionId);
-        return Directory.Exists(folder) && Directory.EnumerateFiles(folder, "manifest.json", SearchOption.AllDirectories).Any();
+        var installed = Directory.Exists(folder) && Directory.EnumerateFiles(folder, "manifest.json", SearchOption.AllDirectories).Any();
+        return Task.FromResult(installed ? "installed" : "not installed");
     }
 
     private async Task<int> StartChromeAsync()
@@ -131,41 +129,48 @@ public sealed class ChromeLiveTests : IDisposable
             UseShellExecute = false,
         });
         var file = Path.Combine(_profile, "DevToolsActivePort");
-        await Until("Chrome started", 40, () => Task.FromResult(File.Exists(file)));
+        await Until("Chrome started", 40, () => Task.FromResult(File.Exists(file) ? "started" : "no debugging port"), "started");
         await Task.Delay(500);
         return int.Parse((await File.ReadAllLinesAsync(file))[0], CultureInfo.InvariantCulture);
     }
 
-    private static async Task Until(string what, int seconds, Func<Task<bool>> condition)
+    private static async Task Until(string what, int seconds, Func<Task<string>> state, string wanted)
     {
         var clock = Stopwatch.StartNew();
-        while (!await condition())
+        string now;
+        while ((now = await state()) != wanted)
         {
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(seconds), $"Not within {seconds} seconds: {what}");
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(seconds), $"Not within {seconds} seconds: {what} (now: '{now}')");
             await Task.Delay(1000);
         }
         Console.WriteLine($"{what}: {clock.Elapsed.TotalSeconds:0.0} s");
     }
 
-    private Task<string> PageTextAsync(int port, string url) => EvaluateAsync(port, url, "document.body ? document.body.innerText : ''");
+    /// <summary>Opens the address in a new tab and returns Chrome's network error, or an empty string when it opened.</summary>
+    private async Task<string> OpenAsync(int port, string url)
+    {
+        var result = await InNewTabAsync(port, "about:blank", "Page.navigate", new { url });
+        return result.TryGetProperty("errorText", out var error) ? error.GetString()! : Opened;
+    }
 
-    /// <summary>Opens the address in a new tab, waits until it loaded, returns the value of the expression, closes the tab.</summary>
     private async Task<string> EvaluateAsync(int port, string url, string expression)
+    {
+        var result = await InNewTabAsync(port, url, "Runtime.evaluate", new { expression, awaitPromise = true, returnByValue = true });
+        return result.GetProperty("result").TryGetProperty("value", out var value) ? value.ToString() : result.ToString();
+    }
+
+    /// <summary>Opens a tab, sends it one DevTools command, returns the command's result and closes the tab.</summary>
+    private async Task<JsonElement> InNewTabAsync(int port, string url, string method, object parameters)
     {
         using var opened = await _http.PutAsync(new Uri($"http://127.0.0.1:{port}/json/new?{Uri.EscapeDataString(url)}"), null);
         var tab = await opened.Content.ReadFromJsonAsync<JsonElement>();
         try
         {
-            await Task.Delay(1500);
+            await Task.Delay(1000);
             using var socket = new ClientWebSocket();
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await socket.ConnectAsync(new Uri(tab.GetProperty("webSocketDebuggerUrl").GetString()!), limit.Token);
-            var request = JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                id = 1,
-                method = "Runtime.evaluate",
-                @params = new { expression, awaitPromise = true, returnByValue = true },
-            });
+            var request = JsonSerializer.SerializeToUtf8Bytes(new { id = 1, method, @params = parameters });
             await socket.SendAsync(request, WebSocketMessageType.Text, endOfMessage: true, limit.Token);
             var text = new StringBuilder();
             var buffer = new byte[64 * 1024];
@@ -177,9 +182,9 @@ public sealed class ChromeLiveTests : IDisposable
             }
             while (!part.EndOfMessage);
             using var reply = JsonDocument.Parse(text.ToString());
-            return reply.RootElement.GetProperty("result").GetProperty("result").TryGetProperty("value", out var value)
-                ? value.ToString()
-                : text.ToString();
+            return reply.RootElement.TryGetProperty("result", out var result)
+                ? result.Clone()
+                : throw new InvalidOperationException($"{method}: {text}");
         }
         finally
         {

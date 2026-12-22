@@ -15,6 +15,8 @@ public class BrowserBlocklistTests
     [InlineData("Tor Browser", "The Tor Project", "firefox.exe")]
     [InlineData("Internet Explorer", "Microsoft Corporation", "iexplore.exe")]
     [InlineData("DuckDuckGo", "DuckDuckGo", "duckduckgo.exe")]
+    [InlineData("Opera GX Internet Browser", "Opera Software", "renamed.exe")]
+    [InlineData("Iron", "SRWare", "renamed.exe")]
     public void Known_browsers_are_blocked(string product, string company, string file) =>
         Assert.True(BrowserBlocklist.IsBlockedBrowser(product, company, file));
 
@@ -30,6 +32,11 @@ public class BrowserBlocklistTests
     [InlineData("FilterPhone Desktop", "FilterPhone", "FilterPhone.exe")]
     [InlineData("Windows Security", "Microsoft Corporation", "MsMpEng.exe")]
     [InlineData("Some App", "Some Vendor", "myapp.exe")]
+    [InlineData("Microsoft® Windows® Operating System", "Microsoft Corporation", "wmplayer.exe")]
+    [InlineData("Microsoft Edge WebView2", "Microsoft Corporation", "msedgewebview2.exe")]
+    [InlineData("Microsoft Edge Update", "Microsoft Corporation", "MicrosoftEdgeUpdate.exe")]
+    [InlineData("Admin Tools", "Some Vendor", "admin.exe")]
+    [InlineData("Environment Editor", "Some Vendor", "enved.exe")]
     public void Ordinary_and_security_programs_are_not_touched(string product, string company, string file) =>
         Assert.False(BrowserBlocklist.IsBlockedBrowser(product, company, file));
 

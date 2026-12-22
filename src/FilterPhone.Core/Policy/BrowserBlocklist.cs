@@ -1,24 +1,36 @@
+using System.Text.RegularExpressions;
+
 namespace FilterPhone.Core.Policy;
 
 /// <summary>
-/// Decides whether a running program is a browser that must not run on a protected PC. Used both by the
-/// AppLocker policy (prevention) and by the service's watchdog (termination). The decision is based first
+/// Decides whether a running program is a browser that must not run on a protected PC. Used by the
+/// service's watchdog, which closes it. The decision is based first
 /// on the program's signed version metadata (product name) and only then on its executable file name, so a
 /// renamed browser is still caught by its product name. Google Chrome — the one permitted browser — is
 /// never matched. Pure and cross-platform so it is unit-tested on every OS.
 /// </summary>
 public static class BrowserBlocklist
 {
-    /// <summary>Product names (as they appear in the signed version info) of browsers that are blocked.</summary>
+    /// <summary>
+    /// Product names (as they appear in the signed version info) of browsers that are blocked. They are looked for as
+    /// whole words: "Opera" must not be found in "Microsoft® Windows® Operating System".
+    /// </summary>
     private static readonly string[] BlockedProducts =
     [
         "MICROSOFT EDGE", "INTERNET EXPLORER", "FIREFOX", "MOZILLA FIREFOX", "WATERFOX", "PALE MOON", "PALEMOON",
         "LIBREWOLF", "SEAMONKEY", "TOR BROWSER", "BRAVE", "OPERA", "OPERA GX", "VIVALDI", "YANDEX", "CHROMIUM",
         "MAXTHON", "UC BROWSER", "UCBROWSER", "EPIC PRIVACY BROWSER", "SLIMJET", "CENT BROWSER", "COC COC",
-        "COCCOC", "COMODO DRAGON", "IRON", "SRWARE IRON", "TORCH", "AVAST SECURE BROWSER", "AVG SECURE BROWSER",
+        "COCCOC", "COMODO DRAGON", "SRWARE IRON", "AVAST SECURE BROWSER", "AVG SECURE BROWSER",
         "DUCKDUCKGO", "MULLVAD BROWSER", "FLOORP", "THORIUM", "SUPERMIUM", "FALKON", "MIDORI", "QUTEBROWSER",
-        "MIN", "PUFFIN", "DOLPHIN", "GHOST BROWSER", "BLISK", "KIWI BROWSER", "SAMSUNG INTERNET",
+        "PUFFIN", "GHOST BROWSER", "BLISK", "KIWI BROWSER", "SAMSUNG INTERNET",
     ];
+
+    /// <summary>Browsers whose names are everyday words: only when that is the whole product name.</summary>
+    private static readonly string[] BlockedWholeNames = ["MIN", "IRON", "TORCH", "DOLPHIN"];
+
+    private static readonly Regex BlockedProduct = new(
+        @"(?<![\p{L}\p{N}])(?:" + string.Join('|', BlockedProducts.Select(Regex.Escape)) + @")(?![\p{L}\p{N}])",
+        RegexOptions.CultureInvariant);
 
     /// <summary>Executable file names of blocked browsers (fallback when version info is missing).</summary>
     private static readonly HashSet<string> BlockedFileNames = new(StringComparer.OrdinalIgnoreCase)
@@ -31,8 +43,12 @@ public static class BrowserBlocklist
         "midori.exe", "qutebrowser.exe", "min.exe", "tor.exe", "mullvadbrowser.exe", "kiwi.exe",
     };
 
-    /// <summary>Product names that are always allowed, even if a file name heuristic would match.</summary>
-    private static readonly string[] AllowedProducts = ["GOOGLE CHROME", "GOOGLE CHROME FOR TESTING"];
+    /// <summary>
+    /// Product names that are always allowed, even if a rule above would match: Chrome, and the Edge parts that are not
+    /// a browser — WebView2 draws the windows of other programs (Outlook, Teams), Edge Update keeps it up to date.
+    /// </summary>
+    private static readonly string[] AllowedProducts =
+        ["GOOGLE CHROME", "GOOGLE CHROME FOR TESTING", "MICROSOFT EDGE WEBVIEW2", "MICROSOFT EDGE WEBVIEW2 RUNTIME", "MICROSOFT EDGE UPDATE"];
 
     /// <summary>
     /// True when the program should be blocked/terminated. <paramref name="fileName"/> is the executable's
@@ -46,7 +62,7 @@ public static class BrowserBlocklist
         {
             return false;
         }
-        if (product.Length > 0 && BlockedProducts.Any(b => product == b || product.Contains(b, StringComparison.Ordinal)))
+        if (BlockedWholeNames.Contains(product) || BlockedProduct.IsMatch(product))
         {
             return true;
         }

@@ -131,6 +131,28 @@ public sealed class BrowserWatchdogTests : IDisposable
         Assert.False(BrowserWatchdog.Decide(chrome, blockBrowsers: true, blockStore: true));
     }
 
+    /// <summary>The real version info of the programs on this Windows: Edge is a browser, the rest of Windows is not.</summary>
+    [Fact]
+    public void The_programs_that_come_with_windows_are_left_alone()
+    {
+        static bool Blocked(string path)
+        {
+            var info = FileVersionInfo.GetVersionInfo(path);
+            return BrowserWatchdog.Decide(new ProcessSnapshot(1, path, info.ProductName, info.CompanyName, Path.GetFileName(path)),
+                blockBrowsers: true, blockStore: true);
+        }
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        var roots = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }.Select(Environment.GetFolderPath).ToList();
+        var windows = roots.SelectMany(r => Directory.GetDirectories(r, "Windows*")).SelectMany(d => Directory.EnumerateFiles(d, "*.exe", options));
+        var webView = roots.Select(r => Path.Combine(r, @"Microsoft\EdgeWebView")).Where(Directory.Exists)
+            .SelectMany(d => Directory.EnumerateFiles(d, "msedgewebview2.exe", options)).ToList();
+        Assert.NotEmpty(webView);
+        var blocked = windows.Concat(webView).Where(Blocked).ToList();
+        Assert.True(blocked.Count == 0, "Would be closed: " + string.Join(", ", blocked));
+        Assert.True(Blocked(ChromeOnlyEnforcer.FindEdge()!));
+        Assert.False(Blocked(ChromeOnlyEnforcer.FindChrome()!));
+    }
+
     [Fact]
     public void Closes_a_chrome_that_was_started_without_its_filtering_and_leaves_an_ordinary_one()
     {

@@ -47,18 +47,31 @@ Write-Host "מנקה מדיניות של FilterPhone..." -ForegroundColor Cyan
 
 # מדיניות Chrome (זה מה שגורם ל-"Managed by your organization")
 $chrome = 'SOFTWARE\Policies\Google\Chrome'
-Remove-Val $chrome 'QuicAllowed'
-Remove-Val $chrome 'DnsOverHttpsMode'
-Remove-Val $chrome 'ProxyMode'
-# חוסם הפרסומות שהותקן במדיניות (uBlock Origin Lite) + ההגדרות שלו
-Remove-KeyIfOurs "$chrome\3rdparty\extensions\ddkjiahejlhfcafbddmgiahcphecmpfh"
-$fl = $HKLM + "$chrome\ExtensionInstallForcelist"
-if (Test-Path $fl) {
-    Get-Item $fl | Select-Object -ExpandProperty Property | ForEach-Object {
-        $v = (Get-ItemProperty -Path $fl -Name $_).$_
-        if ($v -like 'ddkjiahejlhfcafbddmgiahcphecmpfh*') { Remove-ItemProperty -Path $fl -Name $_ -ErrorAction SilentlyContinue; $removed++ }
+foreach ($name in 'QuicAllowed', 'DnsOverHttpsMode', 'DnsOverHttpsTemplates', 'BuiltInDnsClientEnabled', 'ProxyMode', 'IncognitoModeAvailability',
+        'BrowserGuestModeEnabled', 'BrowserAddPersonEnabled', 'TaskManagerEndProcessEnabled') {
+    Remove-Val $chrome $name
+}
+# התוספים שהותקנו במדיניות: סינון התמונות של FilterPhone, AdBlocker Ultimate, ו-uBlock Origin Lite של גרסאות ישנות
+$extensions = 'bdelejpiohldkkkffacgmkiocgfocnen', 'ohahllgiabjaoigichmmfljhkcfikeof', 'ddkjiahejlhfcafbddmgiahcphecmpfh'
+foreach ($id in $extensions) { Remove-KeyIfOurs "$chrome\3rdparty\extensions\$id" }
+Remove-KeyIfEmpty "$chrome\3rdparty\extensions"
+Remove-KeyIfEmpty "$chrome\3rdparty"
+function Remove-Entries($list, $isOurs) {
+    $full = $HKLM + $list
+    if (-not (Test-Path $full)) { return }
+    $key = Get-Item $full
+    foreach ($name in $key.GetValueNames()) {
+        if (& $isOurs $key.GetValue($name)) {
+            Remove-ItemProperty -Path $full -Name $name -ErrorAction SilentlyContinue
+            $script:removed++
+        }
     }
-    Remove-KeyIfEmpty "$chrome\ExtensionInstallForcelist"
+    Remove-KeyIfEmpty $list
+}
+Remove-Entries "$chrome\ExtensionInstallForcelist" { param($v) ($v -split ';')[0] -in $extensions }
+# המתנת הגלישה עד שהסינון מותקן: רק אם FilterPhone סימן שהיא שלו
+if ((Get-ItemProperty 'HKLM:\SOFTWARE\FilterPhone Desktop' -ErrorAction SilentlyContinue).BrowsingHeld -eq 1) {
+    Remove-Entries "$chrome\URLBlocklist" { param($v) $v -eq '*' }
 }
 Remove-KeyIfEmpty $chrome
 

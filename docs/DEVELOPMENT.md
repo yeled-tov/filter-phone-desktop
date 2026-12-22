@@ -21,16 +21,16 @@ FP_CONTRACT_INFO=/tmp/contract.json dotnet test tests/FilterPhone.Core.Tests --f
 ```
 
 ## בדיקות Windows (מורשות)
-`tests/FilterPhone.Windows.Tests` רצות על Windows בהרשאות מנהל. הן משתמשות בטווחי
-TEST-NET ל-WFP כדי לא לנתק את המכונה, אך עדיף להריץ ב-VM חד-פעמי. AppLocker דורש
+`tests/FilterPhone.Windows.Tests` רצות על Windows בהרשאות מנהל. הן משנות את
+מדיניות Chrome של המחשב ומחזירות אותה, ולכן עדיף להריץ ב-VM חד-פעמי. AppLocker דורש
 משתנה `FP_TEST_STANDARD_USER` (ה-CI יוצר חשבון רגיל) ו-Chrome מותקן.
 
 ## הרצה מקומית
 - `dotnet run --project src/FilterPhone.App` — הממשק (מתחבר לשירות אם מותקן).
 - `dotnet publish src/FilterPhone.Service -r win-x64` ואז התקנה כשירות לבדיקה.
-- **אל תפעילו אכיפה (kill switch / AppLocker) על מחשב הפיתוח הראשי** — השתמשו ב-VM.
+- **אל תפעילו אכיפה (מדיניות Chrome / AppLocker) על מחשב הפיתוח הראשי** — השתמשו ב-VM.
 
 ## דגלי בנייה (build-time)
-`FpApiBaseUrl`, `FpSupportWhatsApp`, `FpSupportEmail`, `FpExpectedCaSha256`,
-`FpChannel` (Core); `FpUpdateManifestUrl`, `FpUpdatePublisher` (App). ברירות מחדל:
+`FpApiBaseUrl`, `FpSupportWhatsApp`, `FpSupportEmail`, 
+`FpFilterExtensionId`, `FpChannel` (Core); `FpUpdateManifestUrl`, `FpUpdatePublisher` (App). ברירות מחדל:
 README / config.dart. סודות אינם נדרשים ואינם מגיעים לקוד המקור.
