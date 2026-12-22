@@ -19,6 +19,7 @@ internal static unsafe class ChromeRestart
 {
     public const string Command = "--restart-chrome";
     private static readonly TimeSpan TimeToSave = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan HelperTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(20);
 
     /// <summary>One open Chrome (its main process).</summary>
@@ -174,8 +175,9 @@ internal static unsafe class ChromeRestart
                 }
                 try
                 {
-                    using var helper = Process.GetProcessById((int)pi.dwProcessId);
-                    return !helper.WaitForExit(TimeSpan.FromMinutes(2)) ? "still running" : helper.ExitCode == 0 ? "done" : "Chrome did not close";
+                    return Win32.WaitForSingleObject(pi.hProcess, (uint)HelperTimeout.TotalMilliseconds) != 0 ? "still running"
+                        : Win32.GetExitCodeProcess(pi.hProcess, out var code) && code == 0 ? "done"
+                        : "Chrome did not close";
                 }
                 finally
                 {

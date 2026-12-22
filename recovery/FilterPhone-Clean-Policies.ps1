@@ -1,4 +1,4 @@
-# FilterPhone — ניקוי שאריות מדיניות ("מצב ניהול" / "Managed by your organization")
+﻿# FilterPhone — ניקוי שאריות מדיניות ("מצב ניהול" / "Managed by your organization")
 # מסיר את כל המדיניות ש-FilterPhone למחשב כתב, גם אחרי שהתוכנה כבר הוסרה. משתמש רק ברכיבי Windows
 # המובנים (רישום, PowerShell, AppLocker). אינו נוגע במדיניות של גורם אחר.
 #
@@ -59,12 +59,14 @@ Remove-KeyIfEmpty "$chrome\3rdparty"
 function Remove-Entries($list, $isOurs) {
     $full = $HKLM + $list
     if (-not (Test-Path $full)) { return }
+    # Chrome קורא רשימה כערכים 1, 2, 3... עד המספר החסר הראשון, ולכן מה שנשאר (של גורם אחר) נכתב שוב ברצף
     $key = Get-Item $full
-    foreach ($name in $key.GetValueNames()) {
-        if (& $isOurs $key.GetValue($name)) {
-            Remove-ItemProperty -Path $full -Name $name -ErrorAction SilentlyContinue
-            $script:removed++
-        }
+    $names = @($key.GetValueNames() | Where-Object { $_ -match '^\d+$' } | Sort-Object { [int]$_ })
+    $keep = @($names | ForEach-Object { $key.GetValue($_) } | Where-Object { -not (& $isOurs $_) })
+    if ($keep.Count -lt $names.Count) {
+        $names | ForEach-Object { Remove-ItemProperty -Path $full -Name $_ }
+        for ($i = 0; $i -lt $keep.Count; $i++) { Set-ItemProperty -Path $full -Name "$($i + 1)" -Value $keep[$i] }
+        $script:removed += $names.Count - $keep.Count
     }
     Remove-KeyIfEmpty $list
 }

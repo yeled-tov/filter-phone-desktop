@@ -307,8 +307,11 @@ jobs:
             if ($open.HasExited -and $again) { break }
             Start-Sleep 1
           }
-          Get-Content $out -ErrorAction SilentlyContinue | Out-Host
+          foreach ($i in 1..20) { if ((Get-ScheduledTask FPRestartCheck).State -eq 'Ready') { break }; Start-Sleep 1 }
+          $said = (Get-Content $out -Raw -ErrorAction SilentlyContinue)
+          Write-Host $said
           Unregister-ScheduledTask FPRestartCheck -Confirm:$false
+          if ($said -notmatch 'new settings: done') { throw "The service did not report that the restart was done." }
           if (-not $open.HasExited) { throw "The open Chrome was not closed." }
           if (-not $again) { throw "Chrome was not opened again." }
           $owner = (Invoke-CimMethod $again -MethodName GetOwner).User
@@ -366,11 +369,13 @@ jobs:
           Set-ItemProperty "$chrome\URLBlocklist" '2' '*'
           Set-ItemProperty $product 'BrowsingHeld' 1 -Type DWord
           Set-ItemProperty $chrome 'DnsOverHttpsMode' 'secure'
-          Set-ItemProperty "$chrome\ExtensionInstallForcelist" '1' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;https://example.invalid/update'
-          Set-ItemProperty "$chrome\ExtensionInstallForcelist" '2' 'bdelejpiohldkkkffacgmkiocgfocnen;https://clients2.google.com/service/update2/crx'
+          Set-ItemProperty "$chrome\ExtensionInstallForcelist" '1' 'bdelejpiohldkkkffacgmkiocgfocnen;https://clients2.google.com/service/update2/crx'
+          Set-ItemProperty "$chrome\ExtensionInstallForcelist" '2' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;https://example.invalid/update'
           Set-ItemProperty "$chrome\ExtensionInstallForcelist" '3' 'ohahllgiabjaoigichmmfljhkcfikeof;https://clients2.google.com/service/update2/crx'
           powershell -ExecutionPolicy Bypass -File recovery\FilterPhone-Clean-Policies.ps1
-          if ((Get-Item "$chrome\URLBlocklist").ValueCount -ne 1 -or (Get-Item "$chrome\ExtensionInstallForcelist").ValueCount -ne 1) { throw "Chrome lists: ours should be gone and the others kept." }
+          # Chrome reads a list as 1, 2, 3… up to the first gap, so what stays must start at 1.
+          $lists = (Get-Item "$chrome\URLBlocklist"), (Get-Item "$chrome\ExtensionInstallForcelist")
+          if ($lists[0].ValueCount -ne 1 -or $lists[0].GetValue('1') -ne 'example.com' -or $lists[1].ValueCount -ne 1 -or $lists[1].GetValue('1') -notlike 'aaaa*') { throw "Chrome lists: ours should be gone and the others kept." }
           if ($null -ne (Get-Item $chrome).GetValue('DnsOverHttpsMode') -or (Test-Path $product)) { throw "Values of ours were left." }
           Remove-Item "$chrome\URLBlocklist", "$chrome\ExtensionInstallForcelist" -Recurse
           Write-Host "The recovery scripts removed ours and nothing else."
