@@ -36,7 +36,7 @@ public static partial class Redactor
     [GeneratedRegex(@"(?i)bearer\s+[A-Za-z0-9._~+/=-]+")]
     private static partial Regex Bearer();
 
-    // 32 bytes in base64 (WireGuard keys and preshared keys).
+    // 32 bytes in base64 (keys).
     [GeneratedRegex(@"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=")]
     private static partial Regex WgKey();
 

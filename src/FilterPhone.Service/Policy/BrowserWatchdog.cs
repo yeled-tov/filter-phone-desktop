@@ -9,7 +9,8 @@ using Microsoft.Extensions.Logging;
 namespace FilterPhone.Service.Policy;
 
 /// <summary>What the watchdog learns about one running process (used by its decision predicate).</summary>
-internal sealed record ProcessSnapshot(int Pid, string? Path, string? ProductName, string? CompanyName, string FileName);
+internal sealed record ProcessSnapshot(int Pid, string? Path, string? ProductName, string? CompanyName, string FileName,
+    string? CommandLine = null);
 
 /// <summary>
 /// The Windows analogue of the Android accessibility guard: a fast loop (every ~1.5 s) that terminates any
@@ -18,11 +19,12 @@ internal sealed record ProcessSnapshot(int Pid, string? Path, string? ProductNam
 ///
 /// It only ever terminates a program that <see cref="BrowserBlocklist"/> positively identifies as a blocked
 /// browser (by signed product name, then by executable name) or, when the administrator chose to block it,
-/// as the Microsoft Store app. Google Chrome, Windows system processes and
-/// everything else are never touched. It does not hide itself, inject into processes, or fight security
-/// software — it is a visible, named service that closes disallowed browsers, nothing more.
+/// as the Microsoft Store app — and Google Chrome only when it was started with an option that switches the filtering
+/// off (<see cref="ChromeCommandLine"/>). Windows system processes and everything else are never touched. It does not
+/// hide itself, inject into processes, or fight security software — it is a visible, named service that closes
+/// disallowed browsers, nothing more.
 /// </summary>
-internal sealed class BrowserWatchdog(ILogger<BrowserWatchdog> log) : BackgroundService
+internal sealed class BrowserWatchdog(ILogger<BrowserWatchdog> log, Func<bool> enforcing) : BackgroundService
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromMilliseconds(1500);
     private readonly HashSet<long> _checked = [];
@@ -34,15 +36,12 @@ internal sealed class BrowserWatchdog(ILogger<BrowserWatchdog> log) : Background
         {
             try
             {
-                if (SecretStore.Has(SecretStore.VpnJson))           // activated (not just registered)
+                if (enforcing())           // activated (not just registered) and not paused
                 {
                     // Read the choices (installer consent + dashboard) once per scan; they are registry values.
                     var browsers = Choices.ChromeOnly;
                     var store = Choices.BlockStore;
-                    if (browsers || store)
-                    {
-                        ScanAndTerminate(p => Decide(p, browsers, store), log);
-                    }
+                    ScanAndTerminate(p => Decide(p, browsers, store), log);
                 }
             }
             catch (Exception e) when (e is not OperationCanceledException)
@@ -62,14 +61,18 @@ internal sealed class BrowserWatchdog(ILogger<BrowserWatchdog> log) : Background
 
     /// <summary>
     /// The watchdog's decision. It runs only when the PC is enrolled, and only for what the administrator
-    /// consented to in the installer and the dashboard has on: other browsers and/or the Microsoft Store.
+    /// consented to in the installer and the dashboard has on: other browsers and/or the Microsoft Store; and a
+    /// Chrome that was started without its filtering.
     /// </summary>
     public static bool Decide(ProcessSnapshot p, bool blockBrowsers, bool blockStore)
     {
         ArgumentNullException.ThrowIfNull(p);
         return (blockBrowsers && BrowserBlocklist.IsBlockedBrowser(p.ProductName, p.CompanyName, p.FileName))
-            || (blockStore && BrowserBlocklist.IsMicrosoftStore(p.Path));
+            || (blockStore && BrowserBlocklist.IsMicrosoftStore(p.Path))
+            || (IsChrome(p.FileName) && ChromeCommandLine.TurnsFilteringOff(p.CommandLine));
     }
+
+    private static bool IsChrome(string fileName) => fileName.Equals("chrome.exe", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Enumerates processes and terminates those the predicate marks as blocked. Separated from the loop and
@@ -169,7 +172,7 @@ internal sealed class BrowserWatchdog(ILogger<BrowserWatchdog> log) : Background
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
         }
-        return new ProcessSnapshot(proc.Id, path, product, company, fileName);
+        return new ProcessSnapshot(proc.Id, path, product, company, fileName, IsChrome(fileName) ? CommandLine(proc) : null);
     }
 
     private static unsafe string? ImagePath(Process proc)
@@ -186,6 +189,31 @@ internal sealed class BrowserWatchdog(ILogger<BrowserWatchdog> log) : Background
             fixed (char* b = buffer)
             {
                 return Win32.QueryFullProcessImageName(h, 0, b, ref size) ? new string(buffer, 0, (int)size) : null;
+            }
+        }
+        finally
+        {
+            Win32.CloseHandle(h);
+        }
+    }
+
+    /// <summary>The process's command line, as Windows keeps it; null when it cannot be read.</summary>
+    internal static unsafe string? CommandLine(Process proc)
+    {
+        var h = Win32.OpenProcess(Win32.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)proc.Id);
+        if (h == IntPtr.Zero)
+        {
+            return null;
+        }
+        try
+        {
+            // A UNICODE_STRING (length in bytes, then a pointer to the text) followed by the text itself.
+            var buffer = new byte[70_000];
+            fixed (byte* b = buffer)
+            {
+                return Win32.NtQueryInformationProcess(h, Win32.ProcessCommandLineInformation, b, (uint)buffer.Length, out _) == 0
+                    ? new string(*(char**)(b + sizeof(IntPtr)), 0, *(ushort*)b / sizeof(char))
+                    : null;
             }
         }
         finally

@@ -18,15 +18,11 @@ public sealed partial class ProductConfig
     /// <summary>Empty when the owner has not configured a verified support mailbox.</summary>
     public required string SupportEmail { get; init; }
 
-    /// <summary>Optional SHA-256 pin (hex) of the filtering CA. Empty = trust-on-enrolment from the authenticated API.</summary>
-    public required string ExpectedCaSha256 { get; init; }
-
     /// <summary>"production" for tagged releases, "development" otherwise.</summary>
     public required string Channel { get; init; }
 
     public const string ProductName = "FilterPhone Desktop";
     public const string Platform = "windows";
-    public const string TunnelName = "FilterPhone";
 
     /// <summary>The Windows service the installer registers (installer/FilterPhone-Desktop.iss uses the same name).</summary>
     public const string ServiceName = "FilterPhoneService";
@@ -48,8 +44,7 @@ public sealed partial class ProductConfig
     public static string UpdatePublisher => MetaOf("UpdatePublisher");
 
     /// <summary>
-    /// The Chrome Web Store ID of FilterPhone's picture filter for Chrome (extension/). Empty until it is published:
-    /// the light mode (no VPN) needs it, so until then every PC stays in the VPN mode.
+    /// The Chrome Web Store ID of FilterPhone's picture filter for Chrome (extension/), which Chrome installs by policy.
     /// </summary>
     public static string FilterExtensionId => ExtensionId().IsMatch(MetaOf("FilterExtensionId")) ? MetaOf("FilterExtensionId") : string.Empty;
 
@@ -61,11 +56,10 @@ public sealed partial class ProductConfig
         var meta = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .ToDictionary(a => a.Key, a => a.Value ?? string.Empty, StringComparer.Ordinal);
         string Get(string key) => meta.TryGetValue("FilterPhone." + key, out var v) ? v.Trim() : string.Empty;
-        return Create(Get("ApiBaseUrl"), Get("SupportWhatsApp"), Get("SupportEmail"), Get("ExpectedCaSha256"),
-            Get("Channel"));
+        return Create(Get("ApiBaseUrl"), Get("SupportWhatsApp"), Get("SupportEmail"), Get("Channel"));
     }
 
-    public static ProductConfig Create(string apiBaseUrl, string whatsApp, string email, string caPin, string channel)
+    public static ProductConfig Create(string apiBaseUrl, string whatsApp, string email, string channel)
     {
         if (!Uri.TryCreate(apiBaseUrl, UriKind.Absolute, out var api) || api.Scheme != Uri.UriSchemeHttps
             && !(api.IsLoopback && api.Scheme == Uri.UriSchemeHttp))
@@ -80,17 +74,11 @@ public sealed partial class ProductConfig
         {
             throw new InvalidOperationException("The support e-mail address is not valid.");
         }
-        caPin = caPin.Replace(":", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
-        if (caPin.Length > 0 && !Sha256Hex().IsMatch(caPin))
-        {
-            throw new InvalidOperationException("The CA pin must be a SHA-256 hex digest.");
-        }
         return new ProductConfig
         {
             ApiBaseUrl = api,
             SupportWhatsApp = whatsApp,
             SupportEmail = email,
-            ExpectedCaSha256 = caPin,
             Channel = channel.Length == 0 ? "development" : channel,
         };
     }
@@ -100,9 +88,6 @@ public sealed partial class ProductConfig
 
     [GeneratedRegex(@"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")]
     private static partial Regex Email();
-
-    [GeneratedRegex("^[0-9a-f]{64}$")]
-    private static partial Regex Sha256Hex();
 
     [GeneratedRegex("^[a-p]{32}$")]
     private static partial Regex ExtensionId();

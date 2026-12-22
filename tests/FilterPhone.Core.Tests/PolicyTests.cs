@@ -1,7 +1,4 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Xml.Linq;
-using FilterPhone.Core.Network;
 using FilterPhone.Core.Policy;
 
 namespace FilterPhone.Core.Tests;
@@ -130,68 +127,5 @@ public class AppLockerPolicyTests
         var ids = doc.Root!.Elements("Association").Select(a => ((string)a.Attribute("Identifier")!, (string)a.Attribute("ProgId")!)).ToList();
         Assert.Contains(("https", "ChromeHTML"), ids);
         Assert.Contains(("http", "ChromeHTML"), ids);
-    }
-
-    [Fact]
-    public void Chrome_policies_close_network_bypasses()
-    {
-        var names = MachinePolicies.Chrome.ToDictionary(p => p.Name, p => p.Value);
-        Assert.Equal(0, names["QuicAllowed"]);
-        Assert.Equal("off", names["DnsOverHttpsMode"]);
-        Assert.Equal("direct", names["ProxyMode"]);
-        Assert.All(MachinePolicies.Chrome, p => Assert.StartsWith(@"SOFTWARE\Policies\Google\Chrome", p.KeyPath, StringComparison.Ordinal));
-    }
-}
-
-public class KillSwitchPlanTests
-{
-    private static readonly KillSwitchInputs Inputs = new(
-        IPAddress.Parse("10.8.0.10"),
-        [IPAddress.Parse("151.145.88.42")],
-        51820,
-        [IPAddress.Parse("151.145.88.42")],
-        @"C:\Program Files\FilterPhone Desktop\FilterPhone.Service.exe");
-
-    [Fact]
-    public void Blocks_everything_else_on_both_families()
-    {
-        var rules = KillSwitchPlan.Build(Inputs);
-        var blocks = rules.Where(r => r.Action == RuleAction.Block).ToList();
-        Assert.Equal(2, blocks.Count);
-        Assert.Contains(blocks, b => b.Family == AddressFamily.InterNetwork);
-        Assert.Contains(blocks, b => b.Family == AddressFamily.InterNetworkV6);
-        Assert.All(blocks, b => Assert.True(b.RemoteNetworks.Count == 0 && b.LocalAddress is null && b.ApplicationPath is null));
-        Assert.All(rules.Where(r => r.Action == RuleAction.Permit), p => Assert.True(p.Weight > blocks[0].Weight));
-    }
-
-    [Fact]
-    public void Permits_are_narrow()
-    {
-        var rules = KillSwitchPlan.Build(Inputs);
-        var tunnel = rules.Single(r => r.LocalAddress is not null);
-        Assert.Equal(IPAddress.Parse("10.8.0.10"), tunnel.LocalAddress);
-
-        var endpoint = rules.Single(r => r.RemotePort == 51820);
-        Assert.Equal(RuleProtocol.Udp, endpoint.Protocol);
-        Assert.Equal([(IPAddress.Parse("151.145.88.42"), 32)], endpoint.RemoteNetworks);
-
-        var api = rules.Single(r => r.ApplicationPath is not null);
-        Assert.Equal(RuleProtocol.Tcp, api.Protocol);
-        Assert.Equal((ushort)443, api.RemotePort);
-
-        // No permit other than loopback is unconditional (no permit without any condition).
-        Assert.All(rules.Where(r => r.Action == RuleAction.Permit), r =>
-            Assert.True(r.Loopback || r.LocalAddress is not null || r.RemotePort is not null || r.RemoteNetworks.Count > 0));
-        // IPv6 is only permitted on the local link.
-        var v6Permits = rules.Where(r => r.Action == RuleAction.Permit && r.Family == AddressFamily.InterNetworkV6 && !r.Loopback && r.RemotePort is null);
-        Assert.All(v6Permits, r => Assert.All(r.RemoteNetworks, n => Assert.True(n.Address.IsIPv6LinkLocal || n.Address.IsIPv6Multicast)));
-    }
-
-    [Fact]
-    public void Validates_inputs()
-    {
-        Assert.Throws<ArgumentException>(() => KillSwitchPlan.Build(Inputs with { EndpointAddresses = [] }));
-        Assert.Throws<ArgumentException>(() => KillSwitchPlan.Build(Inputs with { TunnelAddress = IPAddress.IPv6Loopback }));
-        Assert.Throws<ArgumentException>(() => KillSwitchPlan.Build(Inputs with { ServiceExecutablePath = "FilterPhone.Service.exe" }));
     }
 }

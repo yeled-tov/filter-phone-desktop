@@ -8,7 +8,7 @@ using RegistryValueKind = Microsoft.Win32.RegistryValueKind;
 namespace FilterPhone.Service.Policy;
 
 /// <summary>
-/// The light mode's picture filter: FilterPhone's own Chrome extension (extension/ in this repository), installed by
+/// The picture filter: FilterPhone's own Chrome extension (extension/ in this repository), installed by
 /// Chrome policy from the Chrome Web Store, which checks every picture on this computer. Chrome shows it as
 /// installed by the organization, and a force-installed extension cannot be turned off or removed by the user.
 /// While the dashboard pauses protection the extension stays installed (no 150 MB re-download) and is told to
@@ -25,16 +25,17 @@ internal static class FilterExtensionEnforcer
     /// <summary>The extension ID is configured in this build (it is published).</summary>
     public static bool Available => ExtensionId.Length > 0;
 
-    /// <summary>Installs (or keeps) the extension and sets its managed settings. Writes only what differs.</summary>
-    public static void Apply(MachineState state, bool paused, ILogger log)
+    /// <summary>Installs (or keeps) the extension and sets its managed settings. Returns true when something changed.</summary>
+    public static bool Apply(MachineState state, bool paused, ILogger log)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(log);
         if (!Available)
         {
-            return;
+            return false;
         }
-        if (ChromeForcelist.Add(ExtensionId))
+        var changed = ChromeForcelist.Add(ExtensionId);
+        if (changed)
         {
             log.LogInformation("FilterPhone's picture filter for Chrome is installed by policy ({Id})", ExtensionId);
         }
@@ -49,11 +50,13 @@ internal static class FilterExtensionEnforcer
         {
             policy.SetValue("paused", want, RegistryValueKind.DWord);
             log.LogInformation("Picture filter in Chrome: {State}", paused ? "paused" : "on");
+            changed = true;
         }
+        return changed;
     }
 
     /// <summary>
-    /// Removes the extension and its settings (uninstall, or back to the VPN mode). With <paramref name="force"/>
+    /// Removes the extension and its settings (uninstall). With <paramref name="force"/>
     /// it also removes the entry when the state file was lost.
     /// </summary>
     public static void RemoveAll(MachineState state, bool force = false)
@@ -70,9 +73,6 @@ internal static class FilterExtensionEnforcer
         state.FilterExtensionOwned = false;
         state.Save();
     }
-
-    /// <summary>The policy entry and its settings are in place (what Chrome reads).</summary>
-    public static bool PolicyPresent() => Available && ChromeForcelist.Contains(ExtensionId);
 
     /// <summary>
     /// Where Chrome actually installed it: for each Chrome profile on this computer (every Windows user, every

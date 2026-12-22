@@ -7,7 +7,7 @@ using FilterPhone.Core.Status;
 
 namespace FilterPhone.Core.Tests;
 
-public class LightModeTests
+public class ChromeFilteringTests
 {
     private static readonly Uri Base = new("https://api.filterphone.com");
     private static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
@@ -94,72 +94,66 @@ public class LightModeTests
     }
 
     [Fact]
-    public void Chrome_light_policies_force_the_filtering_dns_and_keep_browsing_visible()
+    public void Chrome_policies_force_the_filtering_dns_and_keep_the_picture_filter_running()
     {
-        var p = MachinePolicies.ChromeLight(Template).ToDictionary(x => x.Name, x => x.Value);
+        var policies = MachinePolicies.Chrome(Template);
+        var p = policies.ToDictionary(x => x.Name, x => x.Value);
         Assert.Equal("secure", p["DnsOverHttpsMode"]);
         Assert.Equal(Template, p["DnsOverHttpsTemplates"]);
+        Assert.Equal(1, p["BuiltInDnsClientEnabled"]);
+        Assert.Equal("direct", p["ProxyMode"]);
         Assert.Equal(1, p["IncognitoModeAvailability"]);
         Assert.Equal(0, p["BrowserGuestModeEnabled"]);
         Assert.Equal(0, p["BrowserAddPersonEnabled"]);
-        Assert.Equal("direct", p["ProxyMode"]);
-        Assert.Contains(MachinePolicies.ChromeAll, x => x.Name == "DnsOverHttpsTemplates");
+        Assert.Equal(0, p["TaskManagerEndProcessEnabled"]);
+        Assert.All(policies, x => Assert.Equal(@"SOFTWARE\Policies\Google\Chrome", x.KeyPath));
+        // What only the VPN versions set is still known, so it is put back on an upgrade and on uninstall.
+        Assert.Equal(["QuicAllowed"], MachinePolicies.RetiredChrome.Select(x => x.Name));
+        Assert.Contains(MachinePolicies.ChromeAll, x => x.Name == "QuicAllowed");
+        Assert.Equal(MachinePolicies.ChromeAll.Count, MachinePolicies.ChromeAll.Select(x => x.Name).Distinct().Count());
     }
-
-    private static Dictionary<string, LayerCheck> LightOk() =>
-        Layers.All.ToDictionary(l => l, l => Layers.Light.Contains(l) ? new LayerCheck(l, CheckState.Ok, "ok", Now) : LayerCheck.Unknown(l));
-
-    private static EvaluationContext Light() => new(true, "active", false, true, Now) { Light = true };
-
-    [Fact]
-    public void Light_mode_is_protected_without_any_vpn_layer() =>
-        Assert.Equal(OverallState.Protected, ProtectionEvaluator.Evaluate(LightOk(), Light()));
 
     [Theory]
-    [InlineData(Layers.SecureDns, CheckState.Failed, OverallState.FilteringTestFailed)]
-    [InlineData(Layers.ChromeExtension, CheckState.Failed, OverallState.FilteringTestFailed)]
-    [InlineData(Layers.ChromeOnly, CheckState.Failed, OverallState.AdminActionRequired)]
-    [InlineData(Layers.SecureDns, CheckState.Pending, OverallState.Connecting)]
-    [InlineData(Layers.ChromeExtension, CheckState.Pending, OverallState.Connecting)]
-    public void Light_mode_failures(string layer, CheckState state, OverallState expected)
-    {
-        var checks = LightOk();
-        checks[layer] = new LayerCheck(layer, state, "x", Now);
-        Assert.Equal(expected, ProtectionEvaluator.Evaluate(checks, Light()));
-    }
+    [InlineData(@"""C:\Program Files\Google\Chrome\Application\chrome.exe"" --disable-extensions", true)]
+    [InlineData(@"""C:\x\chrome.exe"" --flag-switches-begin --Disable-Extensions https://a.example", true)]
+    [InlineData(@"chrome.exe -disable-extensions", true)]
+    [InlineData(@"chrome.exe /disable-extensions", true)]
+    [InlineData(@"chrome.exe ""--disable-extensions""", true)]
+    [InlineData(@"chrome.exe --disable-extensions-except=C:\x", true)]
+    [InlineData(@"chrome.exe --host-resolver-rules=""MAP * 1.2.3.4""", true)]
+    [InlineData(@"chrome.exe --host-rules=""MAP * 1.2.3.4""", true)]
+    [InlineData(@"""C:\Program Files\Google\Chrome\Application\chrome.exe""", false)]
+    [InlineData(@"chrome.exe --profile-directory=""Default"" https://a.example/?q=disable-extensions", false)]
+    [InlineData(@"chrome.exe https://a.example/--disable-extensions-guide", false)]
+    [InlineData(@"chrome.exe --disable-extensions-file-access-check", false)]
+    [InlineData(@"chrome.exe --type=renderer --disable-extensions", false)]        // Chrome's own child process
+    [InlineData(null, false)]
+    public void Chrome_started_without_its_filtering_is_recognised(string? commandLine, bool filteringOff) =>
+        Assert.Equal(filteringOff, ChromeCommandLine.TurnsFilteringOff(commandLine));
 
     [Fact]
-    public void Light_and_vpn_layer_sets()
-    {
-        Assert.DoesNotContain(Layers.Tunnel, Layers.For(light: true));
-        Assert.Contains(Layers.SecureDns, Layers.For(light: true));
-        Assert.DoesNotContain(Layers.SecureDns, Layers.For(light: false));
-        Assert.Equal(Layers.All.Length, Layers.All.Distinct().Count());
-    }
-
-    [Fact]
-    public async Task Light_heartbeat_has_no_vpn_fields_and_reads_the_dns_address()
+    public async Task Heartbeat_reports_the_layers_and_reads_the_dns_address()
     {
         var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
             "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
             "\"windows\": {\"chrome_only\": true, \"block_store\": true, \"dns\": {\"template\": \"" + Template + "\", \"client\": \"fpw42\"}}}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
+        using var client = new FilterPhoneApiClient(Base, handler);
         var r = await client.HeartbeatAsync("tok", new HeartbeatReport
         {
             AppVersion = "1.0.0",
             DeviceUid = "0123456789abcdef",
-            VpnState = "UP",
-            Windows = new WindowsReport("Protected", "Professional", "22631", 1_700_000_000,
-                new Dictionary<string, string> { ["secure_dns"] = "ok", ["chrome_extension"] = "ok" })
-            { Mode = "light" },
+            PolicyVersion = 4,
+            Windows = new WindowsReport(new string('x', 300), "Professional", "22631", 1_700_000_000,
+                new Dictionary<string, string> { ["secure_dns"] = "ok", ["chrome_extension"] = "ok" }),
         }, default);
         Assert.Equal(Template, r.Controls!.DnsTemplate);
+        Assert.Equal("/v1/device/heartbeat", handler.Calls[0].Request.RequestUri!.AbsolutePath);
         using var doc = JsonDocument.Parse(handler.Calls[0].Body!);
-        Assert.False(doc.RootElement.TryGetProperty("vpn", out _));
-        Assert.False(doc.RootElement.TryGetProperty("ca_installed", out _));
+        Assert.Equal(["app_version", "device_uid", "ts", "policy_version", "windows"], doc.RootElement.EnumerateObject().Select(p => p.Name));
         var win = doc.RootElement.GetProperty("windows");
         Assert.Equal("light", win.GetProperty("mode").GetString());
         Assert.Equal("ok", win.GetProperty("secure_dns").GetString());
+        Assert.Equal(80, win.GetProperty("overall").GetString()!.Length);
     }
 
     [Theory]
@@ -171,8 +165,8 @@ public class LightModeTests
         var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
             "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
             "\"windows\": {\"chrome_only\": true, \"dns\": {\"template\": " + template + "}}}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef", VpnState = "UP" }, default);
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef" }, default);
         Assert.Null(r.Controls!.DnsTemplate);
     }
 }
@@ -186,15 +180,15 @@ public class OurPolicyValueTests
     [Theory]
     [InlineData("QuicAllowed", "0", true)]
     [InlineData("QuicAllowed", "1", false)]
-    [InlineData("DnsOverHttpsMode", "off", true)]          // the VPN mode's value
-    [InlineData("DnsOverHttpsMode", "secure", true)]       // the light mode's value
+    [InlineData("DnsOverHttpsMode", "off", true)]          // the old VPN versions
+    [InlineData("DnsOverHttpsMode", "secure", true)]       // ours
     [InlineData("DnsOverHttpsMode", "automatic", false)]
     [InlineData("ProxyMode", "direct", true)]
     [InlineData("ProxyMode", "system", false)]
     [InlineData("IncognitoModeAvailability", "1", true)]
     [InlineData("DnsOverHttpsTemplates", "https://api.filterphone.com/dns-query/42-abcdefghijklmnopqrstuvwxyz", true)]
     [InlineData("DnsOverHttpsTemplates", "https://dns.google/dns-query", false)]
-    public void A_value_we_write_is_recognised_in_either_mode(string name, string value, bool ours) =>
+    public void A_value_any_version_wrote_is_recognised(string name, string value, bool ours) =>
         Assert.Equal(ours, MachinePolicies.IsOurValue(Chrome(name), value, Base));
 
     [Fact]

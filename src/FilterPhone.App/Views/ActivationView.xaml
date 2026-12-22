@@ -11,7 +11,7 @@
       </Button>
       <TextBlock Style="{StaticResource Title}" Text="הפעלה עם קוד"/>
       <TextBlock Style="{StaticResource Hint}" FontSize="14" Margin="0,6,0,16"
-                 Text="הזינו את קוד ההפעלה שקיבלתם מ-FilterPhone. אחרי ההפעלה המחשב יתחבר לשרת הסינון, הגלישה תעבור דרך סינון האתרים והתמונות, וגלישה מחוץ לסינון תיחסם."/>
+                 Text="הזינו את קוד ההפעלה שקיבלתם מ-FilterPhone. אחרי ההפעלה כרום יתקין לבד את רכיב הסינון, ומאותו רגע אתרים ותמונות מסוננים. עד שהרכיב מותקן אתרים לא נפתחים."/>
       <Border Style="{StaticResource CardBorder}">
         <StackPanel>
           <TextBlock Style="{StaticResource FieldLabel}" Text="קוד הפעלה"/>

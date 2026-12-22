@@ -31,7 +31,8 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
   # The exact commit of yeled-tov/filterphone the API contract tests run against.
-  FILTERPHONE_BACKEND_COMMIT: "29e7dc0f3acf1a501a0dad2ffa35f811c348be49"
+  FILTERPHONE_BACKEND_COMMIT: "ca7249bc6cb1cc027f1ac23af532f96056f6fd87"
+  # Only to test the upgrade from the versions that had a VPN: our installer does not contain it.
   WIREGUARD_VERSION: "1.1.1"
   WIREGUARD_SHA256: "7bfed60ad61b785c914b38b61555a975488e1d3ec472dbfb2fcdf498fca75242"
 
@@ -148,7 +149,7 @@ jobs:
             if (-not $harness.HasExited) { Stop-Process -Id $harness.Id -Force }
           }
 
-      # ----- Windows platform tests (elevated: WFP, DPAPI, AppLocker, trust store) -----
+      # ----- Windows platform tests (elevated: Chrome policies and a real Chrome, DPAPI, AppLocker, the old VPN's remains) -----
       - name: Create a standard test account for AppLocker evaluation
         shell: pwsh
         run: |
@@ -156,7 +157,7 @@ jobs:
           New-LocalUser -Name 'fp-ci-user' -Password $pw -AccountNeverExpires -PasswordNeverExpires | Out-Null
           "FP_TEST_STANDARD_USER=$env:COMPUTERNAME\fp-ci-user" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Install Google Chrome (for Chrome-only policy evaluation)
+      - name: Install Google Chrome (for the policy tests and the live Chrome test)
         shell: pwsh
         run: choco install googlechrome --yes --no-progress --ignore-checksums
 
@@ -164,22 +165,7 @@ jobs:
         shell: pwsh
         run: >
           dotnet test tests/FilterPhone.Windows.Tests -c Release --no-build
-          --logger "trx;LogFileName=windows.trx" --results-directory artifacts/test-results
-
-      # ----- Fetch and verify the official WireGuard MSI -----
-      - name: Download and verify the WireGuard MSI
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path installer/deps | Out-Null
-          $url = "https://download.wireguard.com/windows-client/wireguard-amd64-$env:WIREGUARD_VERSION.msi"
-          Invoke-WebRequest -Uri $url -OutFile installer/deps/wireguard-amd64.msi
-          $hash = (Get-FileHash installer/deps/wireguard-amd64.msi -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne $env:WIREGUARD_SHA256) { throw "WireGuard MSI SHA-256 mismatch: got $hash" }
-          $sig = Get-AuthenticodeSignature installer/deps/wireguard-amd64.msi
-          if ($sig.Status -ne 'Valid') { throw "WireGuard MSI signature is not valid: $($sig.Status)" }
-          $subject = $sig.SignerCertificate.Subject
-          if ($subject -notmatch 'WireGuard LLC') { throw "Unexpected WireGuard MSI signer: $subject" }
-          Write-Host "WireGuard MSI verified (SHA-256 and WireGuard LLC signature)."
+          --logger "trx;LogFileName=windows.trx" --logger "console;verbosity=normal" --results-directory artifacts/test-results
 
       # ----- Publish the service and the app (self-contained) -----
       - name: Publish components
@@ -244,9 +230,9 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Installer was not produced at $exe." }
           (Get-Item $exe).Length | ForEach-Object { Write-Host "Installer size: $([math]::Round($_/1MB,1)) MB" }
 
-      # The whole promise of the installer, on a real Windows without Chrome: one silent run leaves Chrome, the
-      # VPN component and a running service; removing it leaves nothing of ours behind.
-      - name: Install and uninstall end to end (PC without Chrome)
+      # The whole promise of the installer, on a real Windows without Chrome: one silent run leaves Chrome and
+      # a running service, and none of the VPN an older version left; removing it leaves nothing of ours behind.
+      - name: Install and uninstall end to end (PC without Chrome, upgraded from a VPN version)
         shell: pwsh
         timeout-minutes: 15
         run: |
@@ -270,6 +256,20 @@ jobs:
           $before = @(Get-GooglePolicies)
           Write-Host "Google policies before the installation:"; $before | ForEach-Object { Write-Host "  $_" }
 
+          # What a VPN version leaves: the WireGuard program it installed, its tunnel service, and its registry values.
+          $msi = "$env:RUNNER_TEMP\wireguard.msi"
+          Invoke-WebRequest -Uri "https://download.wireguard.com/windows-client/wireguard-amd64-$env:WIREGUARD_VERSION.msi" -OutFile $msi
+          if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $env:WIREGUARD_SHA256) { throw "WireGuard MSI SHA-256 mismatch." }
+          Start-Process msiexec.exe -ArgumentList '/i', $msi, '/qn', '/norestart', 'DO_NOT_LAUNCH=1' -Wait
+          $wireguard = "$env:ProgramFiles\WireGuard\wireguard.exe"
+          if (-not (Test-Path $wireguard)) { throw "WireGuard was not installed, so the upgrade check would prove nothing." }
+          sc.exe create 'WireGuardTunnel$FilterPhone' binPath= "$wireguard /tunnelservice C:\none.conf" start= demand | Out-Null
+          $product = 'HKLM:\SOFTWARE\FilterPhone Desktop'
+          New-Item -Force "$product\Consent" | Out-Null
+          Set-ItemProperty $product 'Version' '0.9.0'
+          Set-ItemProperty $product 'InstalledWireGuard' 1 -Type DWord
+          foreach ($c in @{ CertificateTrust = 1; NetworkLock = 1; ChromeOnly = 1; BlockStore = 0 }.GetEnumerator()) { Set-ItemProperty "$product\Consent" $c.Key $c.Value -Type DWord }
+
           $log = "$env:RUNNER_TEMP\fp-setup.log"
           $p = Start-Process installer\output\FilterPhone-Desktop-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "Setup failed ($($p.ExitCode))." }
@@ -280,22 +280,31 @@ jobs:
             throw "The installer did not install Google Chrome."
           }
           Write-Host "Chrome installed by our installer: $((Get-Item $chrome).VersionInfo.ProductVersion)"
-          if (-not (Test-Path "$env:ProgramFiles\WireGuard\wireguard.exe")) { throw "WireGuard is missing." }
+          foreach ($i in 1..30) { if (-not (Get-Service 'WireGuard*' -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }
+          if ((Test-Path $wireguard) -or (Get-Service 'WireGuard*' -ErrorAction SilentlyContinue)) { Get-Content $log -Tail 60; throw "The old VPN was left after the upgrade." }
+          $consent = Get-ItemProperty "$product\Consent"
+          if ($null -ne $consent.NetworkLock -or $null -ne $consent.CertificateTrust -or $null -ne (Get-ItemProperty $product).InstalledWireGuard) { throw "Registry values of the old VPN were left." }
+          if ($consent.ChromeOnly -ne 1 -or $consent.BlockStore -ne 0) { throw "The upgrade did not keep the choices made before." }
+          Write-Host "The old VPN is gone after the upgrade, and the earlier choices were kept."
           (Get-Service FilterPhoneService).WaitForStatus('Running', '00:00:30')
           Write-Host "FilterPhone service: $((Get-Service FilterPhoneService).Status)"
 
-          # What the light mode writes for Chrome on an activated PC, with no saved state (the hardest case: the state
+          # What the service writes for Chrome on an activated PC, with no saved state (the hardest case: the state
           # file was lost). The uninstaller must recognise all of it as ours.
           $id = 'bdelejpiohldkkkffacgmkiocgfocnen'
           $chromeKey = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
-          New-Item -Force "$chromeKey\ExtensionInstallForcelist", "$chromeKey\3rdparty\extensions\$id\policy" | Out-Null
+          New-Item -Force "$chromeKey\ExtensionInstallForcelist", "$chromeKey\URLBlocklist", "$chromeKey\3rdparty\extensions\$id\policy" | Out-Null
+          Set-ItemProperty $product 'BrowsingHeld' 1 -Type DWord
+          Set-ItemProperty "$chromeKey\URLBlocklist" '1' '*'
+          Set-ItemProperty "$chromeKey\ExtensionInstallForcelist" '2' 'ohahllgiabjaoigichmmfljhkcfikeof;https://clients2.google.com/service/update2/crx'
           Set-ItemProperty "$chromeKey\ExtensionInstallForcelist" '1' "$id;https://clients2.google.com/service/update2/crx"
           Set-ItemProperty "$chromeKey\3rdparty\extensions\$id\policy" 'paused' 0 -Type DWord
           Set-ItemProperty $chromeKey 'DnsOverHttpsMode' 'secure'
           Set-ItemProperty $chromeKey 'DnsOverHttpsTemplates' 'https://api.filterphone.com/dns-query/1-aaaaaaaaaaaaaaaaaaaaaaaaaa'
-          foreach ($v in @{ BuiltInDnsClientEnabled = 1; IncognitoModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddPersonEnabled = 0 }.GetEnumerator()) {
+          foreach ($v in @{ BuiltInDnsClientEnabled = 1; IncognitoModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddPersonEnabled = 0; TaskManagerEndProcessEnabled = 0 }.GetEnumerator()) {
             Set-ItemProperty $chromeKey $v.Key $v.Value -Type DWord
           }
+          Set-ItemProperty $chromeKey 'ProxyMode' 'direct'
 
           $dir = "$env:ProgramFiles\FilterPhone Desktop"
           # The uninstaller continues in a copy of itself: wait for the service to be gone, not for the process.

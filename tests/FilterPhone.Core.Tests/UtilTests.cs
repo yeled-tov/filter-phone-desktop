@@ -1,5 +1,5 @@
+using System.Security.Cryptography;
 using FilterPhone.Core.Util;
-using FilterPhone.Core.Vpn;
 
 namespace FilterPhone.Core.Tests;
 
@@ -31,11 +31,12 @@ public class RedactorTests
     [Fact]
     public void Removes_keys_tokens_codes_pem_and_personal_data()
     {
-        using var keys = WireGuardKeys.Generate();
+        var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var other = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var token = "Q2xhdWRlX2RvZXNfbm90X2xvZ190b2tlbnNfZXZlcl8x"; // 43 chars like token_urlsafe(32)
         var text = string.Join('\n',
-            $"PrivateKey = {keys.PrivateKeyBase64()}",
-            $"public {keys.PublicKey}",
+            $"PrivateKey = {key}",
+            $"public {other}",
             $"Authorization: Bearer {token}",
             $"token={token}",
             "code ABCDE-FGHJK and FPT-xyz_123",
@@ -43,8 +44,8 @@ public class RedactorTests
             "mail me@example.com phone 050-123-4567 or +972501234567",
             @"path C:\Users\Moshe\AppData\Local\x");
         var r = Redactor.Redact(text);
-        Assert.DoesNotContain(keys.PrivateKeyBase64(), r, StringComparison.Ordinal);
-        Assert.DoesNotContain(keys.PublicKey, r, StringComparison.Ordinal);
+        Assert.DoesNotContain(key, r, StringComparison.Ordinal);
+        Assert.DoesNotContain(other, r, StringComparison.Ordinal);
         Assert.DoesNotContain(token, r, StringComparison.Ordinal);
         Assert.DoesNotContain("ABCDE-FGHJK", r, StringComparison.Ordinal);
         Assert.DoesNotContain("FPT-xyz", r, StringComparison.Ordinal);
@@ -59,7 +60,7 @@ public class RedactorTests
     [Fact]
     public void Leaves_ordinary_diagnostics_alone()
     {
-        const string text = "tunnel UP handshake 12s ago, build 22631, state Protected";
+        const string text = "picture filter installed 12s ago, build 22631, state Protected";
         Assert.Equal(text, Redactor.Redact(text));
     }
 }

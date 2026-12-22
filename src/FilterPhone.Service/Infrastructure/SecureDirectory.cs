@@ -32,7 +32,6 @@ internal static class SecureDirectory
     {
         EnsureRoot(Paths.DataRoot);
         Ensure(Paths.Secrets, usersCanRead: false);
-        Ensure(Paths.Tunnel, usersCanRead: false);
         Ensure(Paths.Logs, usersCanRead: false);
         Ensure(Paths.Policy, usersCanRead: true);
         Ensure(Paths.Probe, usersCanRead: true);

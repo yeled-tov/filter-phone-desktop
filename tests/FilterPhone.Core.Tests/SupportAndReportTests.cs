@@ -8,7 +8,7 @@ public class SupportAndReportTests
 {
     private static ProtectionSnapshot Snapshot() => new()
     {
-        Overall = OverallState.Reconnecting,
+        Overall = OverallState.ServerUnavailable,
         Checks = Layers.All.ToDictionary(l => l, LayerCheck.Unknown),
         DeviceId = 42,
         DeviceName = "מחשב הבית",
@@ -23,7 +23,7 @@ public class SupportAndReportTests
         var m = SupportMessage.Compose(Snapshot());
         Assert.Contains("מכשיר #42 · מחשב הבית", m, StringComparison.Ordinal);
         Assert.Contains("1.2.3", m, StringComparison.Ordinal);
-        Assert.Contains("מתחבר מחדש", m, StringComparison.Ordinal);
+        Assert.Contains(StateText.Hebrew(OverallState.ServerUnavailable), m, StringComparison.Ordinal);
         Assert.DoesNotContain("token", m, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -50,7 +50,7 @@ public class SupportAndReportTests
         var r = DiagnosticReport.Build(Snapshot(), events, DateTimeOffset.UtcNow);
         Assert.Contains("App version: 1.2.3", r, StringComparison.Ordinal);
         Assert.Contains("build 22631", r, StringComparison.Ordinal);
-        Assert.Contains("kill_switch", r, StringComparison.Ordinal);
+        Assert.Contains("chrome_extension", r, StringComparison.Ordinal);
         Assert.DoesNotContain("ABCDE-FGHJK", r, StringComparison.Ordinal);
         Assert.DoesNotContain("SECRETSECRET", r, StringComparison.Ordinal);
     }
@@ -69,14 +69,13 @@ public class ProductConfigTests
     }
 
     [Theory]
-    [InlineData("http://api.filterphone.com", "972527186881", "", "")]
-    [InlineData("https://api.filterphone.com", "+972", "", "")]
-    [InlineData("https://api.filterphone.com", "972527186881", "not-an-email", "")]
-    [InlineData("https://api.filterphone.com", "972527186881", "", "abc")]
-    public void Invalid_settings_fail_the_build_configuration(string api, string wa, string mail, string pin) =>
-        Assert.Throws<InvalidOperationException>(() => ProductConfig.Create(api, wa, mail, pin, ""));
+    [InlineData("http://api.filterphone.com", "972527186881", "")]
+    [InlineData("https://api.filterphone.com", "+972", "")]
+    [InlineData("https://api.filterphone.com", "972527186881", "not-an-email")]
+    public void Invalid_settings_fail_the_build_configuration(string api, string wa, string mail) =>
+        Assert.Throws<InvalidOperationException>(() => ProductConfig.Create(api, wa, mail, ""));
 
     [Fact]
     public void Loopback_http_is_allowed_for_contract_tests() =>
-        Assert.Equal("http", ProductConfig.Create("http://127.0.0.1:8765", "", "", "", "").ApiBaseUrl.Scheme);
+        Assert.Equal("http", ProductConfig.Create("http://127.0.0.1:8765", "", "", "").ApiBaseUrl.Scheme);
 }

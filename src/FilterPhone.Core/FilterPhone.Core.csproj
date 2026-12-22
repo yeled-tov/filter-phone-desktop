@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Platform-neutral logic: API contract, validation, config rendering, policy builders.
+  <!-- Platform-neutral logic: API contract, validation, policy builders.
        No Windows APIs here so that it is unit-tested on every OS. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -9,9 +9,6 @@
          for locked-mode restore + publish to agree. -->
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="BouncyCastle.Cryptography" />
-  </ItemGroup>
   <PropertyGroup>
     <!-- Build-time product settings. Defaults are the values verified in the FilterPhone source
          (app/lib/src/config.dart, server settings); the support e-mail was provided by the product
@@ -25,16 +22,13 @@
          only once the installer is code-signed; until then updates are detected and shown, never run automatically. -->
     <FpUpdateManifestUrl Condition="'$(FpUpdateManifestUrl)' == ''"></FpUpdateManifestUrl>
     <FpUpdatePublisher Condition="'$(FpUpdatePublisher)' == ''"></FpUpdatePublisher>
-    <!-- The light mode (no VPN): the Chrome Web Store ID of FilterPhone's picture filter for Chrome (extension/).
-         Empty: every PC stays in the VPN mode. Until Chrome can install it from the store (published, approved by
-         Google) the PC also stays in the VPN mode: it moves only once the extension is installed. Public, not a secret. -->
+    <!-- The Chrome Web Store ID of FilterPhone's picture filter for Chrome (extension/). Public, not a secret. -->
     <FpFilterExtensionId Condition="'$(FpFilterExtensionId)' == ''">bdelejpiohldkkkffacgmkiocgfocnen</FpFilterExtensionId>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="FilterPhone.ApiBaseUrl" Value="$(FpApiBaseUrl)" />
     <AssemblyMetadata Include="FilterPhone.SupportWhatsApp" Value="$(FpSupportWhatsApp)" />
     <AssemblyMetadata Include="FilterPhone.SupportEmail" Value="$(FpSupportEmail)" />
-    <AssemblyMetadata Include="FilterPhone.ExpectedCaSha256" Value="$(FpExpectedCaSha256)" />
     <AssemblyMetadata Include="FilterPhone.Channel" Value="$(FpChannel)" />
     <AssemblyMetadata Include="FilterPhone.UpdateManifestUrl" Value="$(FpUpdateManifestUrl)" />
     <AssemblyMetadata Include="FilterPhone.UpdatePublisher" Value="$(FpUpdatePublisher)" />

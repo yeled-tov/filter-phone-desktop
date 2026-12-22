@@ -99,6 +99,17 @@ internal static unsafe partial class Win32
         uint creationFlags, IntPtr environment, string currentDirectory, STARTUPINFOW* startupInfo,
         PROCESS_INFORMATION* processInformation);
 
+    public const uint RP_FORCE = 1;
+
+    [LibraryImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool RefreshPolicyEx([MarshalAs(UnmanagedType.Bool)] bool machine, uint options);
+
+    public const int ProcessCommandLineInformation = 60;
+
+    [LibraryImport("ntdll.dll")]
+    internal static partial int NtQueryInformationProcess(IntPtr process, int infoClass, void* info, uint length, out uint returned);
+
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     public const uint PROCESS_TERMINATE = 0x0001;
 
@@ -111,7 +122,7 @@ internal static unsafe partial class Win32
 
     [LibraryImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static unsafe partial bool QueryFullProcessImageName(IntPtr process, uint flags, char* name, ref uint size);
+    internal static partial bool QueryFullProcessImageName(IntPtr process, uint flags, char* name, ref uint size);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

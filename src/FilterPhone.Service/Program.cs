@@ -4,8 +4,6 @@ using FilterPhone.Service.Engine;
 using FilterPhone.Service.Infrastructure;
 using FilterPhone.Service.Ipc;
 using FilterPhone.Service.Policy;
-using FilterPhone.Service.Trust;
-using FilterPhone.Service.Tunnel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
@@ -13,7 +11,7 @@ using Microsoft.Extensions.Logging;
 
 // Command-line modes are for the elevated installer/uninstaller and documented recovery only:
 //   --cleanup              remove everything FilterPhone Desktop changed (uninstall)
-//   --remove-network-lock  remove only the fail-closed network filters (recovery)
+//   --remove-network-lock  only make browsing possible again: the old VPN versions' network lock, the hold (recovery)
 //   --status | --verify | --diagnostics | --enroll   talk to the running service (see Ipc/CliClient.cs)
 //   --removal-status | --authorize-removal CODE      the uninstaller's removal-code check (see Ipc/RemovalCli.cs)
 //   --install-chrome      download and install Google Chrome if the PC has none (see Policy/ChromeInstaller.cs)
@@ -25,10 +23,10 @@ if (args.Length == 1 && args[0] == "--version")
 }
 if (args.Length == 1 && args[0] is "--cleanup" or "--remove-network-lock")
 {
-    var networkLockOnly = args[0] == "--remove-network-lock";
-    // Removing the network lock must work even when the secure data dirs are missing or broken (recovery after a
+    var restoreInternetOnly = args[0] == "--remove-network-lock";
+    // Restoring internet must work even when the secure data dirs are missing or broken (recovery after a
     // half-finished uninstall), so only the full cleanup prepares them, and even that is best-effort.
-    if (!networkLockOnly)
+    if (!restoreInternetOnly)
     {
         try
         {
@@ -42,12 +40,12 @@ if (args.Length == 1 && args[0] is "--cleanup" or "--remove-network-lock")
     using var loggers = LoggerFactory.Create(b =>
     {
         b.AddSimpleConsole();
-        if (!networkLockOnly)
+        if (!restoreInternetOnly)
         {
             b.AddProvider(new ServiceLog(Paths.Logs));
         }
     });
-    return await Cleanup.RunAsync(loggers, networkLockOnly).ConfigureAwait(false);
+    return await Cleanup.RunAsync(loggers, restoreInternetOnly).ConfigureAwait(false);
 }
 if (args.Length == 1 && args[0] == "--install-chrome")
 {
@@ -89,14 +87,16 @@ builder.Services.Configure<HostOptions>(o =>
     o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore;
     o.ShutdownTimeout = TimeSpan.FromSeconds(20);
 });
-builder.Services.AddSingleton<TunnelController>();
-builder.Services.AddSingleton<TrustStore>();
 builder.Services.AddSingleton<ChromeOnlyEnforcer>();
 builder.Services.AddSingleton<FilterPhone.Service.Infrastructure.UpdateStatus>();
 builder.Services.AddSingleton<FilterPhone.Service.Update.UpdateManager>();
 builder.Services.AddSingleton<ProtectionEngine>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ProtectionEngine>());
-builder.Services.AddHostedService<FilterPhone.Service.Policy.BrowserWatchdog>();
+builder.Services.AddHostedService(sp =>
+{
+    var engine = sp.GetRequiredService<ProtectionEngine>();
+    return new BrowserWatchdog(sp.GetRequiredService<ILogger<BrowserWatchdog>>(), () => engine.Enforcing);
+});
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FilterPhone.Service.Update.UpdateManager>());
 builder.Services.AddHostedService<PipeServer>();
 

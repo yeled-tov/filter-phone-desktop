@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using FilterPhone.Core.Api;
 using FilterPhone.Core.Ipc;
 using FilterPhone.Core.Status;
-using FilterPhone.Core.Vpn;
 
 namespace FilterPhone.Core.Tests;
 
@@ -68,9 +67,8 @@ public class RegistrationTests
         var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.Created,
             "{\"device_id\": 12, \"token\": \"" + new string('t', 43) + "\", \"status\": \"pending\", \"request_id\": 5, " +
             "\"message\": \"הבקשה התקבלה ומחכה לאישור.\"}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        using var keys = WireGuardKeys.Generate();
-        var r = await client.RegisterAsync(Form(), keys.PublicKey, "0123456789abcdef", default);
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var r = await client.RegisterAsync(Form(), "0123456789abcdef", default);
         Assert.Equal((12, "pending", 5), (r.DeviceId, r.Status, r.RequestId));
         Assert.DoesNotContain(new string('t', 43), r.ToString(), StringComparison.Ordinal);
         var call = handler.Calls.Single();
@@ -80,17 +78,17 @@ public class RegistrationTests
         Assert.Equal("windows", b.GetProperty("platform").GetString());
         Assert.Equal(1, b.GetProperty("level").GetInt32());
         Assert.Equal("instagram", b.GetProperty("options")[0].GetString());
-        Assert.Equal(keys.PublicKey, b.GetProperty("public_key").GetString());
+        Assert.Equal(44, b.GetProperty("public_key").GetString()!.Length);
         Assert.Equal("מחשב הבית", b.GetProperty("device_name").GetString());
         Assert.False(b.TryGetProperty("private_key", out _));
-        await Assert.ThrowsAsync<ArgumentException>(() => client.RegisterAsync(Form(phone: "1"), keys.PublicKey, "", default));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.RegisterAsync(Form(phone: "1"), "", default));
     }
 
     [Fact]
     public async Task Cancel_deletes_the_pending_device()
     {
         var handler = new FakeHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NoContent));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
+        using var client = new FilterPhoneApiClient(Base, handler);
         await client.CancelRegistrationAsync("tok", default);
         Assert.Equal(HttpMethod.Delete, handler.Calls[0].Request.Method);
         Assert.Equal("/v1/device", handler.Calls[0].Request.RequestUri!.AbsolutePath);
@@ -101,7 +99,7 @@ public class RegistrationTests
     {
         var checks = Layers.All.ToDictionary(l => l, LayerCheck.Unknown);
         var now = DateTimeOffset.UtcNow;
-        EvaluationContext Ctx(string? reg) => new(false, "pending", false, true, now) { Registration = reg };
+        EvaluationContext Ctx(string? reg) => new(false, "pending", now) { Registration = reg };
         Assert.Equal(OverallState.AwaitingApproval, ProtectionEvaluator.Evaluate(checks, Ctx("pending")));
         Assert.Equal(OverallState.RegistrationRejected, ProtectionEvaluator.Evaluate(checks, Ctx("rejected")));
         Assert.Equal(OverallState.NotEnrolled, ProtectionEvaluator.Evaluate(checks, Ctx(null)));

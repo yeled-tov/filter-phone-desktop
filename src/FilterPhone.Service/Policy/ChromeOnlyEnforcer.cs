@@ -13,9 +13,9 @@ namespace FilterPhone.Service.Policy;
 internal sealed record PolicyResult(CheckState State, string Code);
 
 /// <summary>
-/// Makes Google Chrome the only browser by Windows application control (AppLocker), applies the Chrome
-/// machine policies, and proves enforcement with <see cref="LaunchProbe"/>. If enforcement cannot be proven on
-/// this Windows edition, the result is "unsupported" (shown to the user as a limitation), never "ok".
+/// Makes Google Chrome the only browser by Windows application control (AppLocker) and proves enforcement with
+/// <see cref="LaunchProbe"/>. If enforcement cannot be proven on this Windows edition, the result is "unsupported"
+/// (shown to the user as a limitation), never "ok".
 /// When the administrator also chose to block the Microsoft Store, the same AppLocker policy denies the Store
 /// app (packaged-app rules) and the Store policy is set; <see cref="VerifyStoreAsync"/> proves it separately.
 /// It never removes Edge or other software and never overwrites an AppLocker policy it did not create.
@@ -66,7 +66,7 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
             && state.AppLockerPolicySha256 != Hash(DesiredPolicy());
     }
 
-    /// <summary>Applies (idempotently) the Chrome policies and, where possible, the AppLocker policy.</summary>
+    /// <summary>Applies (idempotently) the Windows policies and, where possible, the AppLocker policy.</summary>
     public async Task<PolicyResult> ApplyAsync(MachineState state, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(state);
@@ -336,16 +336,10 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
     private static IEnumerable<PolicyValue> AllMachinePolicies() =>
         MachinePolicies.ChromeAll.Concat(MachinePolicies.Windows(Paths.DefaultAssociationsFile)).Concat(MachinePolicies.Store);
 
-    /// <summary>
-    /// The Chrome values this class owns: the VPN mode's (QUIC, DNS, proxy). In the light mode Chrome's DNS and
-    /// proxy settings belong to <see cref="SecureDnsEnforcer"/>, so nothing here may write them.
-    /// </summary>
-    private static IReadOnlyList<PolicyValue> ChromeFor(MachineState state) => state.LightMode ? [] : MachinePolicies.Chrome;
-
     private static void ApplyMachinePolicies(MachineState state)
     {
         File.WriteAllText(Paths.DefaultAssociationsFile, MachinePolicies.DefaultAssociations().ToString());
-        var wanted = ChromeFor(state).Concat(MachinePolicies.Windows(Paths.DefaultAssociationsFile));
+        IEnumerable<PolicyValue> wanted = MachinePolicies.Windows(Paths.DefaultAssociationsFile);
         if (Choices.BlockStore)
         {
             wanted = wanted.Concat(MachinePolicies.Store);
@@ -411,9 +405,6 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         return true;
     }
 
-    /// <summary>The VPN mode's Chrome values are in place.</summary>
-    public static bool MachinePoliciesApplied() => AllSet(MachinePolicies.Chrome);
-
     /// <summary>
     /// Restores a policy from backup; and when there is no backup (the state file was lost, which must never
     /// leave "managed by your organization" behind), deletes the value only if it still holds exactly what we
@@ -457,18 +448,20 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         }
     }
 
-    /// <summary>Restores one value we set to what it was before (or removes it if it did not exist).</summary>
-    internal static void RestoreValue(MachineState state, PolicyValue v)
+    /// <summary>
+    /// Restores one value we set to what it was before (or removes it if it did not exist). True when it was ours.
+    /// </summary>
+    internal static bool RestoreValue(MachineState state, PolicyValue v)
     {
         var id = v.KeyPath + "|" + v.Name;
         if (!state.PolicyBackup.Remove(id, out var old))
         {
-            return;   // never set by us: leave whatever is there untouched
+            return false;   // never set by us: leave whatever is there untouched
         }
         using var key = Registry.LocalMachine.OpenSubKey(v.KeyPath, writable: true);
         if (key is null)
         {
-            return;
+            return true;
         }
         if (old is null || IsOurs(v, old))      // (a backup holding our own value, from an older version: never restored)
         {
@@ -482,6 +475,7 @@ internal sealed class ChromeOnlyEnforcer(ILogger<ChromeOnlyEnforcer> log)
         {
             key.SetValue(v.Name, old, Microsoft.Win32.RegistryValueKind.String);
         }
+        return true;
     }
 
     private static void RestoreMachinePolicies(MachineState state)

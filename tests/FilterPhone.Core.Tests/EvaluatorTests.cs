@@ -9,14 +9,13 @@ public class EvaluatorTests
     private static Dictionary<string, LayerCheck> AllOk(DateTimeOffset? at = null) =>
         Layers.All.ToDictionary(l => l, l => new LayerCheck(l, CheckState.Ok, "ok", at ?? Now));
 
-    private static EvaluationContext Ctx(bool enrolled = true, string status = "active", bool everUp = true, bool api = true) =>
-        new(enrolled, status, everUp, api, Now);
+    private static EvaluationContext Ctx(bool enrolled = true, string status = "active") => new(enrolled, status, Now);
 
-    private static OverallState With(string layer, CheckState state, EvaluationContext? ctx = null)
+    private static OverallState With(string layer, CheckState state, string code = "x")
     {
         var checks = AllOk();
-        checks[layer] = new LayerCheck(layer, state, "x", Now);
-        return ProtectionEvaluator.Evaluate(checks, ctx ?? Ctx());
+        checks[layer] = new LayerCheck(layer, state, code, Now);
+        return ProtectionEvaluator.Evaluate(checks, Ctx());
     }
 
     [Fact]
@@ -31,38 +30,24 @@ public class EvaluatorTests
     }
 
     [Fact]
-    public void A_handshake_alone_is_not_protection()
-    {
-        var checks = Layers.All.ToDictionary(l => l, LayerCheck.Unknown);
-        checks[Layers.Tunnel] = new LayerCheck(Layers.Tunnel, CheckState.Ok, "handshake", Now);
-        checks[Layers.KillSwitch] = new LayerCheck(Layers.KillSwitch, CheckState.Ok, "ok", Now);
-        checks[Layers.CaTrust] = new LayerCheck(Layers.CaTrust, CheckState.Ok, "ok", Now);
-        Assert.Equal(OverallState.Connecting, ProtectionEvaluator.Evaluate(checks, Ctx()));
-    }
+    public void Nothing_verified_yet_is_not_protection() =>
+        Assert.Equal(OverallState.Connecting, ProtectionEvaluator.Evaluate(Layers.All.ToDictionary(l => l, LayerCheck.Unknown), Ctx()));
+
+    [Theory]
+    [InlineData(Layers.SecureDns, CheckState.Failed, OverallState.FilteringTestFailed)]
+    [InlineData(Layers.ChromeExtension, CheckState.Failed, OverallState.FilteringTestFailed)]
+    [InlineData(Layers.ChromeOnly, CheckState.Failed, OverallState.AdminActionRequired)]
+    [InlineData(Layers.ChromePolicy, CheckState.Failed, OverallState.AdminActionRequired)]
+    [InlineData(Layers.SecureDns, CheckState.Pending, OverallState.Connecting)]
+    [InlineData(Layers.ChromeExtension, CheckState.Pending, OverallState.Connecting)]
+    [InlineData(Layers.ChromePolicy, CheckState.Pending, OverallState.Connecting)]
+    [InlineData(Layers.ChromeOnly, CheckState.Pending, OverallState.Connecting)]
+    public void One_layer_that_is_not_in_place_is_not_protection(string layer, CheckState state, OverallState expected) =>
+        Assert.Equal(expected, With(layer, state));
 
     [Fact]
-    public void Filtering_failures_are_failures() =>
-        Assert.Equal(OverallState.FilteringTestFailed, With(Layers.ImagePath, CheckState.Failed));
-
-    [Fact]
-    public void Interception_failure_is_a_filtering_failure() =>
-        Assert.Equal(OverallState.FilteringTestFailed, With(Layers.Interception, CheckState.Failed));
-
-    [Fact]
-    public void Tunnel_down_states()
-    {
-        Assert.Equal(OverallState.Reconnecting, With(Layers.Tunnel, CheckState.Failed));
-        Assert.Equal(OverallState.ServerUnavailable, With(Layers.Tunnel, CheckState.Failed, Ctx(api: false)));
-        Assert.Equal(OverallState.Connecting, With(Layers.Tunnel, CheckState.Pending, Ctx(everUp: false)));
-    }
-
-    [Fact]
-    public void Missing_kill_switch_or_ca_is_not_protected()
-    {
-        Assert.Equal(OverallState.SetupIncomplete, With(Layers.KillSwitch, CheckState.Pending));
-        Assert.Equal(OverallState.AdminActionRequired, With(Layers.KillSwitch, CheckState.Failed));
-        Assert.Equal(OverallState.AdminActionRequired, With(Layers.CaTrust, CheckState.Failed));
-    }
+    public void An_unreachable_filtering_dns_means_server_unavailable() =>
+        Assert.Equal(OverallState.ServerUnavailable, With(Layers.SecureDns, CheckState.Pending, "unreachable"));
 
     [Fact]
     public void Chrome_only_unsupported_is_shown_as_a_limitation()
@@ -86,8 +71,4 @@ public class EvaluatorTests
     public void Stale_verification_is_not_proof() =>
         Assert.Equal(OverallState.Connecting,
             ProtectionEvaluator.Evaluate(AllOk(Now - TimeSpan.FromHours(3)), Ctx()));
-
-    [Fact]
-    public void Server_path_failure_means_server_unavailable() =>
-        Assert.Equal(OverallState.ServerUnavailable, With(Layers.ServerPath, CheckState.Failed));
 }

@@ -7,13 +7,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using FilterPhone.Core.Trust;
-using FilterPhone.Core.Vpn;
 
 namespace FilterPhone.Core.Api;
-
-/// <summary>Resolves the API host. The service substitutes a cache-aware resolver for use while DNS is blocked.</summary>
-public delegate ValueTask<IPAddress[]> HostResolver(string host, CancellationToken ct);
 
 /// <summary>
 /// Client for the device-facing FilterPhone API. Routes, bodies and responses follow
@@ -29,11 +24,11 @@ public sealed partial class FilterPhoneApiClient : IDisposable
     private readonly HttpClient _http;
     private readonly Uri _base;
 
-    public FilterPhoneApiClient(Uri baseUrl, HostResolver? resolver = null, HttpMessageHandler? handler = null)
+    public FilterPhoneApiClient(Uri baseUrl, HttpMessageHandler? handler = null)
     {
         ArgumentNullException.ThrowIfNull(baseUrl);
         _base = baseUrl;
-        _http = new HttpClient(handler ?? CreateHandler(resolver), disposeHandler: true)
+        _http = new HttpClient(handler ?? CreateHandler(), disposeHandler: true)
         {
             Timeout = RequestTimeout,
             MaxResponseContentBufferSize = MaxResponseBytes,
@@ -44,9 +39,8 @@ public sealed partial class FilterPhoneApiClient : IDisposable
 
     public Uri BaseUrl => _base;
 
-    private static SocketsHttpHandler CreateHandler(HostResolver? resolver)
-    {
-        var handler = new SocketsHttpHandler
+    private static SocketsHttpHandler CreateHandler() =>
+        new()
         {
             AllowAutoRedirect = false,              // the API never redirects; a redirect is treated as an error
             AutomaticDecompression = DecompressionMethods.None,
@@ -60,59 +54,25 @@ public sealed partial class FilterPhoneApiClient : IDisposable
                 CertificateRevocationCheckMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck,
             },
         };
-        if (resolver is not null)
-        {
-            handler.ConnectCallback = async (ctx, ct) =>
-            {
-                var addresses = await resolver(ctx.DnsEndPoint.Host, ct).ConfigureAwait(false);
-                Exception? last = null;
-                foreach (var ip in addresses)
-                {
-                    var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                    try
-                    {
-                        await socket.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), ct).ConfigureAwait(false);
-                        return new NetworkStream(socket, ownsSocket: true);
-                    }
-                    catch (Exception e) when (e is SocketException or OperationCanceledException)
-                    {
-                        socket.Dispose();
-                        last = e;
-                        if (ct.IsCancellationRequested)
-                        {
-                            throw;
-                        }
-                    }
-                }
-                throw last ?? new SocketException((int)SocketError.HostNotFound);
-            };
-        }
-        return handler;
-    }
 
     // ------------------------------------------------------------------ enrolment
 
     /// <summary>
     /// <c>POST /v1/enroll</c> with an activation code, or <c>POST /v1/transfer</c> for a device-replacement
-    /// code (prefix "FPT-", same rule as the Android app). Only the public key and non-identifying metadata are sent.
+    /// code (prefix "FPT-", same rule as the Android app). Only non-identifying metadata is sent.
     /// </summary>
-    public async Task<EnrollmentResult> EnrollAsync(string code, string publicKey, string deviceName,
-        string deviceUid, CancellationToken ct)
+    public async Task<EnrollmentResult> EnrollAsync(string code, string deviceName, string deviceUid, CancellationToken ct)
     {
         var trimmed = code.Trim();
         if (!IsPlausibleCode(trimmed))
         {
             throw new ArgumentException("Activation code format is invalid.", nameof(code));
         }
-        if (!WireGuardKeys.IsValidKey(publicKey))
-        {
-            throw new ArgumentException("Public key is invalid.", nameof(publicKey));
-        }
         var isTransfer = trimmed.StartsWith("FPT-", StringComparison.OrdinalIgnoreCase);
         var body = new Dictionary<string, object?>
         {
             [isTransfer ? "token" : "code"] = trimmed,
-            ["public_key"] = publicKey,
+            ["public_key"] = UnusedKey(),
             ["name"] = Clip(deviceName, 60),
             ["platform"] = ProductConfig.Platform,
             ["app_version"] = Clip(ProductConfig.Version, 20),
@@ -129,11 +89,15 @@ public sealed partial class FilterPhoneApiClient : IDisposable
         {
             throw new ApiException(ApiErrorKind.InvalidResponse, 201, null);
         }
-        var (vpn, vpnJson) = ParseVpn(root, "vpn");
-        var ca = CaInfo.FromJson(root) ?? throw new ApiException(ApiErrorKind.InvalidResponse, 201, null);
         return new EnrollmentResult(Json.Int(root, "device_id"), token, Json.String(root, "status", "active"),
-            Json.Int(root, "level"), Json.String(root, "level_name"), vpn, vpnJson, ca);
+            Json.Int(root, "level"), Json.String(root, "level_name"));
     }
+
+    /// <summary>
+    /// The server registers every device with a WireGuard public key (phones filter through its VPN). A PC has no VPN,
+    /// so it sends random bytes: nobody holds a private key for them, and nothing can ever connect with them.
+    /// </summary>
+    private static string UnusedKey() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     /// <summary><c>GET /v1/catalog</c>: filtering levels and blocking options for the registration form.</summary>
     public async Task<Catalog> GetCatalogAsync(CancellationToken ct)
@@ -144,18 +108,14 @@ public sealed partial class FilterPhoneApiClient : IDisposable
 
     /// <summary>
     /// <c>POST /v1/register</c>: a registration request (like the phone app's). The PC gets a device token but
-    /// no VPN until the administrator approves the request in the dashboard (usually after payment).
+    /// no filtering until the administrator approves the request in the dashboard (usually after payment).
     /// </summary>
-    public async Task<RegistrationResult> RegisterAsync(RegistrationForm form, string publicKey, string deviceUid, CancellationToken ct)
+    public async Task<RegistrationResult> RegisterAsync(RegistrationForm form, string deviceUid, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(form);
         if (form.Problem() is { } problem)
         {
             throw new ArgumentException(problem, nameof(form));
-        }
-        if (!WireGuardKeys.IsValidKey(publicKey))
-        {
-            throw new ArgumentException("Public key is invalid.", nameof(publicKey));
         }
         var body = new Dictionary<string, object?>
         {
@@ -165,7 +125,7 @@ public sealed partial class FilterPhoneApiClient : IDisposable
             ["level"] = form.Level,
             ["options"] = form.Options.Distinct(StringComparer.Ordinal).Take(100).ToArray(),
             ["note"] = Clip(form.Note, 1500),
-            ["public_key"] = publicKey,
+            ["public_key"] = UnusedKey(),
             ["device_name"] = Clip(form.DeviceName, 60),
             ["platform"] = ProductConfig.Platform,
             ["app_version"] = Clip(ProductConfig.Version, 20),
@@ -201,7 +161,7 @@ public sealed partial class FilterPhoneApiClient : IDisposable
 
     // ------------------------------------------------------------------ device
 
-    /// <summary><c>GET /v1/device</c>. <see cref="DeviceInfo.ViaVpn"/> is the server's own observation of the tunnel.</summary>
+    /// <summary><c>GET /v1/device</c>.</summary>
     public async Task<DeviceInfo> GetDeviceAsync(string token, CancellationToken ct)
     {
         using var doc = await SendAsync(HttpMethod.Get, "/v1/device", token, null, ct).ConfigureAwait(false);
@@ -210,30 +170,8 @@ public sealed partial class FilterPhoneApiClient : IDisposable
         var wa = support.ValueKind == JsonValueKind.Object ? Json.String(support, "whatsapp") : string.Empty;
         return new DeviceInfo(
             Json.Int(r, "device_id"), Json.String(r, "name"), Json.String(r, "status"), Json.Int(r, "level"),
-            Json.String(r, "level_name"), Json.String(r, "message"), Json.Bool(r, "via_vpn"),
-            r.TryGetProperty("vpn_ip", out var ip) && ip.ValueKind == JsonValueKind.String ? ip.GetString() : null,
+            Json.String(r, "level_name"), Json.String(r, "message"),
             Math.Clamp(Json.Int(r, "heartbeat_interval_s", 900), 300, 86_400), wa, Json.Long(r, "server_time"));
-    }
-
-    /// <summary><c>GET /v1/device/vpn</c> — only for an active device (403 otherwise).</summary>
-    public async Task<VpnBundle> GetVpnAsync(string token, CancellationToken ct)
-    {
-        using var doc = await SendAsync(HttpMethod.Get, "/v1/device/vpn", token, null, ct).ConfigureAwait(false);
-        var (vpn, json) = ParseVpn(doc.RootElement, null);
-        return new VpnBundle(vpn, json, CaInfo.FromJson(doc.RootElement));
-    }
-
-    /// <summary><c>POST /v1/device/rekey</c>: replaces this device's WireGuard public key (rate-limited to 3/day).</summary>
-    public async Task<VpnBundle> RekeyAsync(string token, string publicKey, CancellationToken ct)
-    {
-        if (!WireGuardKeys.IsValidKey(publicKey))
-        {
-            throw new ArgumentException("Public key is invalid.", nameof(publicKey));
-        }
-        using var doc = await SendAsync(HttpMethod.Post, "/v1/device/rekey", token,
-            new Dictionary<string, object?> { ["public_key"] = publicKey }, ct).ConfigureAwait(false);
-        var (vpn, json) = ParseVpn(doc.RootElement, null);
-        return new VpnBundle(vpn, json, CaInfo.FromJson(doc.RootElement));
     }
 
     /// <summary><c>POST /v1/device/heartbeat</c>.</summary>
@@ -259,8 +197,7 @@ public sealed partial class FilterPhoneApiClient : IDisposable
             }
             controls = new DesktopControls(Json.Bool(w, "chrome_only") ?? true, Json.Bool(w, "block_store") ?? true, extras)
             {
-                BlockAds = Json.Bool(w, "block_ads") ?? false,
-                AdAllowSites = ParseSites(w),
+                BlockAds = Json.Bool(w, "block_ads") ?? true,
                 DnsTemplate = dns,
             };
             var key = Json.String(w, "removal_key");
@@ -283,7 +220,7 @@ public sealed partial class FilterPhoneApiClient : IDisposable
     }
 
     /// <summary>
-    /// Asks this PC's filtering DNS address (light mode) for the A record of <paramref name="name"/>, the way Chrome
+    /// Asks this PC's filtering DNS address for the A record of <paramref name="name"/>, the way Chrome
     /// does (RFC 8484 POST). Returns the addresses (empty for NXDOMAIN); throws <see cref="ApiException"/> when the
     /// address refuses the PC (403), the server cannot be reached, or the answer is not a DNS response.
     /// </summary>
@@ -324,42 +261,6 @@ public sealed partial class FilterPhoneApiClient : IDisposable
     }
 
     // ------------------------------------------------------------------ transport
-
-    private static (VpnSettings, string) ParseVpn(JsonElement root, string? property)
-    {
-        JsonElement vpnEl;
-        if (property is null)
-        {
-            vpnEl = root;
-        }
-        else if (!root.TryGetProperty(property, out vpnEl))
-        {
-            throw new ApiException(ApiErrorKind.InvalidResponse, 200, null);
-        }
-        try
-        {
-            var settings = VpnSettings.Parse(vpnEl);
-            // Store only the VPN object (without the CA): it is re-validated on every load.
-            using var ms = new MemoryStream();
-            using (var w = new Utf8JsonWriter(ms))
-            {
-                w.WriteStartObject();
-                foreach (var p in vpnEl.EnumerateObject())
-                {
-                    if (p.Name != "ca")
-                    {
-                        p.WriteTo(w);
-                    }
-                }
-                w.WriteEndObject();
-            }
-            return (settings, Encoding.UTF8.GetString(ms.ToArray()));
-        }
-        catch (VpnConfigException e)
-        {
-            throw new ApiException(ApiErrorKind.InvalidResponse, 200, null, e);
-        }
-    }
 
     private async Task<JsonDocument> SendAsync(HttpMethod method, string path, string? token,
         Dictionary<string, object?>? body, CancellationToken ct)
@@ -447,26 +348,4 @@ public sealed partial class FilterPhoneApiClient : IDisposable
     }
 
     public void Dispose() => _http.Dispose();
-
-    /// <summary>The dashboard's ad-exception sites: plain hostnames only, at most 500; anything else is dropped.</summary>
-    internal static IReadOnlyList<string> ParseSites(JsonElement windows)
-    {
-        if (!windows.TryGetProperty("ad_allow_sites", out var list) || list.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-        var sites = new List<string>();
-        foreach (var item in list.EnumerateArray())
-        {
-            if (item.ValueKind == JsonValueKind.String && item.GetString() is { } h && IsHostname(h) && sites.Count < 500)
-            {
-                sites.Add(h.ToLowerInvariant());
-            }
-        }
-        return sites;
-    }
-
-    private static bool IsHostname(string h) =>
-        h.Length is > 3 and <= 253 && h.Contains('.', StringComparison.Ordinal)
-        && h.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-') && !h.StartsWith('.') && !h.EndsWith('.');
 }

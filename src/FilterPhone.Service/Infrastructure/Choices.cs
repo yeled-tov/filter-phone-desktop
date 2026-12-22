@@ -20,21 +20,11 @@ internal static class Choices
     /// <summary>An optional Windows toggle (block_copilot, …): off unless the dashboard turned it on.</summary>
     public static bool Extra(string name) => ReadBool(name, defaultValue: false);
 
-    /// <summary>Ad blocking in Chrome (the extension): off unless the dashboard turned it on.</summary>
-    public static bool BlockAds => ReadBool("BlockAds", defaultValue: false);
-
-    /// <summary>Sites where the ad-blocking extension does nothing (from the dashboard).</summary>
-    public static IReadOnlyList<string> AdAllowSites
-    {
-        get
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(ServerKey);
-            return key?.GetValue("AdAllowSites") is string[] sites ? sites : [];
-        }
-    }
+    /// <summary>Ad blocking in Chrome (an extension): on unless the dashboard turned it off.</summary>
+    public static bool BlockAds => ReadBool("BlockAds", defaultValue: true);
 
     /// <summary>
-    /// This PC's own filtering DNS address for the light mode (from the server); null until the server sent one.
+    /// This PC's own filtering DNS address (from the server); null until the server sent one.
     /// Checked again on every read, so only an address on the product's API host is ever given to Chrome.
     /// </summary>
     public static string? DnsTemplate
@@ -74,12 +64,6 @@ internal static class Choices
         if (controls.DnsTemplate is { } dns && key.GetValue("DnsTemplate") as string != dns)
         {
             key.SetValue("DnsTemplate", dns, Microsoft.Win32.RegistryValueKind.String);
-        }
-        var sites = controls.AdAllowSites.ToArray();
-        if (key.GetValue("AdAllowSites") is not string[] currentSites || !currentSites.SequenceEqual(sites, StringComparer.Ordinal))
-        {
-            key.SetValue("AdAllowSites", sites, Microsoft.Win32.RegistryValueKind.MultiString);
-            changed = true;
         }
         return changed;
     }

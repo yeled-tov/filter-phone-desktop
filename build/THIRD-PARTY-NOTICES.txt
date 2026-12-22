@@ -5,19 +5,19 @@ This file lists the third-party components distributed with, or required by,
 FilterPhone Desktop. A complete machine-readable bill of materials for the
 .NET components is in sbom.cdx.json (CycloneDX), generated during the build.
 
-WireGuard for Windows — WireGuard LLC
-  Licence: MIT. https://www.wireguard.com/  https://git.zx2c4.com/wireguard-windows/
-  Installed from the official signed MSI (download.wireguard.com), verified by
-  its Authenticode signature (publisher "WireGuard LLC") before use.
-  "WireGuard" is a registered trademark of Jason A. Donenfeld.
-
 .NET runtime and libraries — Microsoft Corporation
   Licence: MIT. https://github.com/dotnet/runtime
   Microsoft.Extensions.Hosting and related packages: MIT.
 
-BouncyCastle.Cryptography — The Legion of the Bouncy Castle Inc.
-  Licence: MIT. https://www.bouncycastle.org/csharp/
-  Used for X25519 WireGuard key generation.
+Installed in Google Chrome from the Chrome Web Store (not distributed with this program):
+
+FilterPhone picture filter — FilterPhone
+  Its own third-party notices are shown inside the extension.
+
+AdBlocker Ultimate — AdAvoid Ltd
+  https://chromewebstore.google.com/detail/ohahllgiabjaoigichmmfljhkcfikeof
+  An independent product under its own terms; FilterPhone only asks Chrome to
+  install it.
 
 Full package-by-package licence details, including versions and hashes, are in
 the CycloneDX SBOM shipped alongside this file (sbom.cdx.json).

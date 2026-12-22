@@ -7,8 +7,6 @@ namespace FilterPhone.Service.Infrastructure;
 /// <summary>Authenticode verification (WinVerifyTrust) plus an expected publisher check.</summary>
 internal static unsafe class SignatureVerifier
 {
-    public const string WireGuardPublisher = "WireGuard LLC";
-
     private static readonly Dictionary<string, (DateTime Modified, long Size, bool Ok, string Reason)> Cache =
         new(StringComparer.OrdinalIgnoreCase);
 

@@ -8,8 +8,8 @@ namespace FilterPhone.Core.Diagnostics;
 
 /// <summary>
 /// The privacy-conscious diagnostic export: version, Windows version, per-layer verification results,
-/// handshake age and sanitised recent errors. It never includes the token, keys, activation code,
-/// VPN configuration, CA material, browsing history or page contents, and the whole text is passed
+/// and sanitised recent errors. It never includes the token, keys, activation code,
+/// browsing history or page contents, and the whole text is passed
 /// through <see cref="Redactor"/> as a final safeguard.
 /// </summary>
 public static class DiagnosticReport
@@ -27,7 +27,6 @@ public static class DiagnosticReport
         sb.AppendLine(inv, $"Overall state: {s.Overall} ({StateText.Hebrew(s.Overall)})");
         sb.AppendLine(inv, $"Device number: {(s.DeviceId is int id ? id.ToString(inv) : "-")}");
         sb.AppendLine(inv, $"Server status: {s.ServerStatus ?? "-"}");
-        sb.AppendLine(inv, $"Last handshake: {Age(s.LastHandshake, now)}");
         sb.AppendLine(inv, $"Last full verification: {Age(s.LastVerified, now)}");
         sb.AppendLine();
         sb.AppendLine("Layer checks:");

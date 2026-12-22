@@ -24,7 +24,6 @@ internal sealed partial class PipeServer(ILogger<PipeServer> log, ProtectionEngi
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly RateLimiter _enrollLimit = new(5, TimeSpan.FromMinutes(10));
     private readonly RateLimiter _verifyLimit = new(4, TimeSpan.FromMinutes(1));
-    private readonly RateLimiter _reconnectLimit = new(2, TimeSpan.FromMinutes(1));
     private readonly RateLimiter _removalLimit = new(5, TimeSpan.FromMinutes(10));
     private readonly RateLimiter _registerLimit = new(3, TimeSpan.FromMinutes(10));
     private readonly RateLimiter _catalogLimit = new(10, TimeSpan.FromMinutes(1));
@@ -153,15 +152,6 @@ internal sealed partial class PipeServer(ILogger<PipeServer> log, ProtectionEngi
                     return Error(req, IpcProtocol.Errors.RateLimited, null);
                 }
                 return Ok(req, Snapshot(await engine.VerifyNowAsync(ct).ConfigureAwait(false)));
-
-            case IpcProtocol.Commands.Reconnect:
-                IpcProtocol.RejectUnknownArgs(req.Args);
-                if (!_reconnectLimit.Allow())
-                {
-                    return Error(req, IpcProtocol.Errors.RateLimited, null);
-                }
-                engine.ReconnectNow();
-                return Ok(req, Snapshot(engine.Snapshot));
 
             case IpcProtocol.Commands.Diagnostics:
                 IpcProtocol.RejectUnknownArgs(req.Args);

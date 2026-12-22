@@ -13,7 +13,7 @@ namespace FilterPhone.Windows.Tests;
 [Collection("wfp")]
 public sealed class ChromePolicyCleanupTests : IDisposable
 {
-    private static readonly PolicyValue Quic = MachinePolicies.Chrome.Single(p => p.Name == "QuicAllowed");
+    private static readonly PolicyValue Quic = MachinePolicies.RetiredChrome.Single(p => p.Name == "QuicAllowed");
     private readonly object? _before;
 
     public ChromePolicyCleanupTests()

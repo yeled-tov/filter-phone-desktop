@@ -4,12 +4,10 @@ namespace FilterPhone.Service.Infrastructure;
 
 /// <summary>
 /// The informed consent the administrator gave in the installer (written to HKLM by the elevated installer).
-/// The service never trusts the filtering CA, installs the network lock or restricts browsers without it.
+/// The service restricts browsers and blocks the Store only with it.
 /// </summary>
 internal static class Consent
 {
-    public static bool CertificateTrust => Read("CertificateTrust");
-    public static bool NetworkLock => Read("NetworkLock");
     public static bool ChromeOnly => Read("ChromeOnly");
     public static bool BlockStore => Read("BlockStore");
 

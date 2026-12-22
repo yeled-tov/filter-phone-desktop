@@ -9,7 +9,7 @@ namespace FilterPhone.Service.Update;
 
 /// <summary>
 /// Keeps FilterPhone up to date by itself: periodically it reads the HTTPS update feed, and when a newer
-/// version is offered it downloads the installer (through the filtered tunnel, like all other traffic),
+/// version is offered it downloads the installer from the address in the update feed,
 /// checks its SHA-256, and — only if the installer carries a valid Authenticode signature from the configured
 /// publisher — runs it silently as the local service, which upgrades FilterPhone in place and restarts it. No
 /// window appears and the signed-in user is not asked anything.
@@ -150,7 +150,6 @@ internal sealed class UpdateManager(ILogger<UpdateManager> log, UpdateStatus sta
 
     private static HttpClient NewClient(TimeSpan timeout, int maxBuffer)
     {
-        // A plain client: with the tunnel up its traffic is routed and filtered through WireGuard like Chrome's.
         var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 5 })
         {
             Timeout = timeout,

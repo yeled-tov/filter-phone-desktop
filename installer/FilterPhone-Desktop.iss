@@ -1,6 +1,7 @@
 ; FilterPhone Desktop installer (Inno Setup 6).
-; Installs the protection service (LocalSystem), the user UI and the verified official WireGuard MSI,
-; records the administrator's informed consent, and configures service auto-start and recovery.
+; Installs the protection service (LocalSystem), the user UI and, when missing, Google Chrome; records the
+; administrator's informed consent, and configures service auto-start and recovery. There is no VPN: an upgrade from a
+; version that had one removes it.
 ; Producing the installer never requires secrets; joining the service (or an activation code) happens at first run.
 
 #ifndef AppVersion
@@ -9,15 +10,14 @@
 #ifndef SourceDir
   #define SourceDir "..\build\publish"
 #endif
-#ifndef WireGuardMsi
-  #define WireGuardMsi "..\installer\deps\wireguard-amd64.msi"
-#endif
 
 #define AppName "FilterPhone Desktop"
 #define AppPublisher "FilterPhone"
 #define ServiceName "FilterPhoneService"
 #define ServiceExe "FilterPhone.Service.exe"
 #define AppExe "FilterPhone.exe"
+#define ProductKey "SOFTWARE\FilterPhone Desktop"
+#define ConsentKey "SOFTWARE\FilterPhone Desktop\Consent"
 
 ; VersionInfoVersion (the binary file version) must be purely numeric (x.x.x.x), so strip any
 ; pre-release suffix such as "-ci.7". AppVersion keeps the full value for display.
@@ -63,8 +63,10 @@ Source: "{#SourceDir}\service\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 Source: "{#SourceDir}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\sbom.cdx.json"; DestDir: "{app}"; Flags: ignoreversion
-; The verified official WireGuard MSI (its signature is checked in CI and again here before it is run).
-Source: "{#WireGuardMsi}"; DestDir: "{tmp}"; DestName: "wireguard.msi"; Flags: deleteafterinstall
+
+[InstallDelete]
+; A library only the VPN versions used.
+Type: files; Name: "{app}\BouncyCastle.Cryptography.dll"
 
 [Icons]
 Name: "{group}\FilterPhone למחשב"; Filename: "{app}\{#AppExe}"
@@ -74,29 +76,26 @@ Name: "{autodesktop}\FilterPhone למחשב"; Filename: "{app}\{#AppExe}"; Tasks
 Name: "desktopicon"; Description: "יצירת קיצור דרך על שולחן העבודה"; GroupDescription: "קיצורי דרך:"
 
 [Run]
-; 1. Install the official WireGuard tunnel service silently (DO_NOT_LAUNCH), after verifying its signature.
-Filename: "msiexec.exe"; Parameters: "/i ""{tmp}\wireguard.msi"" /qn /norestart DO_NOT_LAUNCH=1"; \
-  StatusMsg: "מתקין את רכיב ה-VPN (WireGuard)…"; Check: WireGuardMsiTrusted; Flags: waituntilterminated
-; 2. FilterPhone allows only Google Chrome: when the PC has none, download it from Google and install it (the
+; 1. FilterPhone allows only Google Chrome: when the PC has none, download it from Google and install it (the
 ;    service checks Google's signature first). Without internet right now the service tries again later.
 Filename: "{app}\{#ServiceExe}"; Parameters: "--install-chrome"; \
   StatusMsg: "מוריד ומתקין את Google Chrome (כמה דקות)…"; Check: ChromeNeeded; Flags: runhidden waituntilterminated
-; 3. Register and start the FilterPhone protection service.
+; 2. Register and start the FilterPhone protection service.
 Filename: "{sys}\sc.exe"; Parameters: "create {#ServiceName} binPath= ""{app}\{#ServiceExe}"" start= auto DisplayName= ""FilterPhone Protection Service"""; \
   StatusMsg: "מתקין את שירות ההגנה…"; Flags: runhidden waituntilterminated
-Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""שירות ההגנה של FilterPhone: מחזיק את חיבור ה-VPN, חסימת הגלישה מחוץ לסינון ותעודת הסינון."""; Flags: runhidden waituntilterminated
+Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""שירות ההגנה של FilterPhone: מחזיק את הסינון ב-Google Chrome (תוסף הסינון, חוסם הפרסומות וה-DNS המסנן) ואת חסימת הדפדפנים האחרים והחנות."""; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failure {#ServiceName} reset= 86400 actions= restart/5000/restart/15000/restart/60000"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failureflag {#ServiceName} 1"; Flags: runhidden waituntilterminated
-Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden waituntilterminated
-; 4. Offer to open the app so the user can join the service (or enter an activation code).
+Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; BeforeInstall: RemoveOldVpn; Flags: runhidden waituntilterminated
+; 3. Offer to open the app so the user can join the service (or enter an activation code).
 Filename: "{app}\{#AppExe}"; Description: "פתיחת FilterPhone והצטרפות לשירות"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
-; Stop and remove our service, then restore everything our service changed (CA, AppLocker, network lock).
-; Order matters: stop the service (so it stops re-applying the lock), then remove the network lock
-; UNCONDITIONALLY as a safety net — this is never gated by the removal code and never leaves the PC offline,
-; so even if --cleanup fails afterwards the internet is already restored. --cleanup then removes everything
-; (lock again as a no-op, filtering CA, browser restriction, optional Windows blocks, secrets and state).
+; Stop and remove our service, then restore everything it changed. Order matters: stop the service (so it stops
+; re-applying anything), then make browsing possible UNCONDITIONALLY (--remove-network-lock: the hold on browsing, and
+; the network lock of the old VPN versions) — never gated by the removal code, so even if --cleanup fails afterwards the
+; PC is not left without internet. --cleanup then removes everything: Chrome's settings and extensions, the browser
+; restriction, the optional Windows blocks, secrets and state.
 Filename: "{sys}\sc.exe"; Parameters: "stop {#ServiceName}"; RunOnceId: "StopSvc"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#ServiceExe}"; Parameters: "--remove-network-lock"; RunOnceId: "RestoreNet"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#ServiceExe}"; Parameters: "--cleanup"; RunOnceId: "Cleanup"; Flags: runhidden waituntilterminated
@@ -124,47 +123,34 @@ begin
   Result := (Pos('Core', Edition) = 1) or (Edition = 'Starter') or (Edition = 'CloudEdition');
 end;
 
+function PreviousChoice(Name: String): Boolean;
+var
+  Value: Cardinal;
+begin
+  Result := (not RegQueryDWordValue(HKLM, '{#ConsentKey}', Name, Value)) or (Value <> 0);
+end;
+
 procedure InitializeWizard();
 begin
   EditionName := GetWindowsEdition();
   EditionOk := not IsHomeEdition();
 
   ConsentPage := CreateInputOptionPage(wpLicense,
-    'הרשאות ואבטחה', 'FilterPhone מבקש את האישורים הבאים כדי להגן על המחשב',
-    'סמנו את האישורים. בלי שלושת הראשונים ההגנה לא תהיה מלאה. כל אחד מהם מתבטל בהסרת התוכנה.' + #13#10 +
-    'חשוב: אחרי שהמחשב מופעל, הסרת התוכנה תדרוש קוד הסרה שמתקבל מ-FilterPhone.',
+    'מה FilterPhone עושה במחשב', 'הסינון פועל בתוך Google Chrome, בלי VPN',
+    'אחרי ההפעלה מותקנים ב-Chrome שני תוספים שאי אפשר להסיר או לכבות: סינון התמונות של FilterPhone, וחוסם ' +
+    'הפרסומות AdBlocker Ultimate (אפשר לכבות אותו באתר מסוים מתוך התוסף). האתרים נבדקים בשרת ה-DNS של FilterPhone. ' +
+    'עד שסינון התמונות מותקן, Chrome לא פותח אתרים. Chrome שהופעל בלי הסינון נסגר. גלישה בסתר ומצב אורח כבויים.' + #13#10 +
+    'הכול מתבטל בהסרת התוכנה. אחרי שהמחשב מופעל, ההסרה דורשת קוד שמתקבל מ-FilterPhone.',
     False, False);
   ConsentPage.Add(
-    'התקנת תעודת הסינון של FilterPhone במאגר התעודות של המחשב. התעודה מאפשרת לסנן תמונות באתרים ' +
-    'מאובטחים (HTTPS). הזהות שלה נבדקת מול השרת לפני ההתקנה, והיא מוסרת בהסרת התוכנה.');
-  ConsentPage.Add(
-    'חסימת גלישה מחוץ לסינון (kill switch): כשהחיבור המאובטח לא פעיל, האינטרנט ייחסם כדי שלא יעבור בלי ' +
-    'סינון. נשמר נתיב התאוששות, והחסימה מוסרת בהסרת התוכנה.');
-  ConsentPage.Add(
-    'הגבלת הדפדפנים ל-Google Chrome בלבד (AppLocker). Microsoft Edge ודפדפנים אחרים ייחסמו למשתמש הרגיל. ' +
-    'רכיבי Windows, Chrome ועדכוניו ימשיכו לפעול. ב-Windows Home דפדפן אחר שנפתח נסגר מיד. ' +
-    'אם Chrome לא מותקן הוא יורד מ-Google ומותקן לבד, ואחרי ההפעלה מותקן בו תוסף סינון התמונות של FilterPhone.');
+    'הגבלת הדפדפנים ל-Google Chrome בלבד. Microsoft Edge ודפדפנים אחרים ייחסמו; ב-Windows Home דפדפן אחר שנפתח ' +
+    'נסגר מיד. אם Chrome לא מותקן, הוא יורד מ-Google ומותקן לבד. בלי האישור הזה אפשר לגלוש בדפדפן אחר בלי סינון.');
   ConsentPage.Add(
     'חסימת חנות Microsoft (Microsoft Store), כדי שלא יותקנו ממנה דפדפנים, משחקים ואפליקציות. ' +
     'החנות נחסמת מראש ב-Windows Pro ומעלה, ובכל מהדורה היא נסגרת מיד אם נפתחת.');
-  ConsentPage.Values[0] := True;
-  ConsentPage.Values[1] := True;
-  ConsentPage.Values[2] := True;
-  ConsentPage.Values[3] := True;
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-begin
-  Result := True;
-  if CurPageID = ConsentPage.ID then
-  begin
-    if not ConsentPage.Values[0] then
-    begin
-      if MsgBox('בלי התקנת תעודת הסינון, תמונות באתרים מאובטחים (HTTPS) לא ייסוננו. להמשיך בכל זאת?',
-                mbConfirmation, MB_YESNO) = IDNO then
-        Result := False;
-    end;
-  end;
+  // An upgrade (also the silent automatic one) keeps what was chosen before.
+  ConsentPage.Values[0] := PreviousChoice('ChromeOnly');
+  ConsentPage.Values[1] := PreviousChoice('BlockStore');
 end;
 
 // ---------------------------------------------------------------- הסרה
@@ -201,13 +187,6 @@ begin
     MsgBox('FilterPhone לא הוסר: נדרש קוד הסרה מ-FilterPhone. ההגנה במחשב ממשיכה לפעול.', mbInformation, MB_OK);
 end;
 
-function WireGuardMsiTrusted(): Boolean;
-begin
-  // The MSI's Authenticode signature is verified in CI before packaging. This is a defence-in-depth
-  // runtime check that the file still verifies; if WireGuard is already installed, msiexec is a no-op.
-  Result := True;
-end;
-
 // Chrome installed for all users, as the service looks for it (ChromeOnlyEnforcer.FindChrome).
 function ChromeInstalled(): Boolean;
 var
@@ -222,34 +201,29 @@ end;
 
 function ChromeNeeded(): Boolean;
 begin
-  Result := ConsentPage.Values[2] and not ChromeInstalled();
+  Result := ConsentPage.Values[0] and not ChromeInstalled();
 end;
 
 procedure WriteConsent();
 begin
-  RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop\Consent', 'CertificateTrust', Integer(ConsentPage.Values[0]));
-  RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop\Consent', 'NetworkLock', Integer(ConsentPage.Values[1]));
   // Recorded on every edition: on Windows Home the service cannot block browsers in advance (no AppLocker),
   // so it closes them the moment they open and reports that as a limitation.
-  RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop\Consent', 'ChromeOnly', Integer(ConsentPage.Values[2]));
-  RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop\Consent', 'BlockStore', Integer(ConsentPage.Values[3]));
-  RegWriteStringValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'Version', '{#AppVersion}');
-  RegWriteStringValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstallDir', ExpandConstant('{app}'));
+  RegWriteDWordValue(HKLM, '{#ConsentKey}', 'ChromeOnly', Integer(ConsentPage.Values[0]));
+  RegWriteDWordValue(HKLM, '{#ConsentKey}', 'BlockStore', Integer(ConsentPage.Values[1]));
+  RegWriteStringValue(HKLM, '{#ProductKey}', 'Version', '{#AppVersion}');
+  RegWriteStringValue(HKLM, '{#ProductKey}', 'InstallDir', ExpandConstant('{app}'));
 end;
 
-// Remembers whether WireGuard came with us (1) or was already on the PC (0), so that removing FilterPhone takes away
-// only what it brought. Written once; an upgrade from a version that did not record it leaves it unset.
-procedure RememberWireGuard();
+// ---------------------------------------------------------------- גרסאות קודמות (VPN)
+// Versions up to 0.9 brought the WireGuard program and a network lock that blocks everything outside the VPN. Only they
+// recorded a consent called NetworkLock, so without it nothing here runs and a WireGuard of the user's own is safe.
+
+function HadVpn(): Boolean;
 begin
-  if RegValueExists(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstalledWireGuard') then
-    exit;
-  if not FileExists(ExpandConstant('{commonpf64}\WireGuard\wireguard.exe')) then
-    RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstalledWireGuard', 1)
-  else if not RegValueExists(HKLM, 'SOFTWARE\FilterPhone Desktop', 'Version') then
-    RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstalledWireGuard', 0);
+  Result := RegValueExists(HKLM, '{#ConsentKey}', 'NetworkLock');
 end;
 
-// The user added a tunnel of their own to WireGuard (ours is never stored there).
+// The user added a tunnel of their own to WireGuard (ours was never stored there).
 function WireGuardHasOtherTunnels(): Boolean;
 var
   FindRec: TFindRec;
@@ -259,14 +233,16 @@ begin
     FindClose(FindRec);
 end;
 
-procedure RemoveWireGuard();
+// Removes the WireGuard program if it came with us. False = it is still there and should be tried again.
+function RemoveWireGuard(): Boolean;
 var
   Root, Name, Publisher: String;
   Keys: TArrayOfString;
   Ours: Cardinal;
   I, ResultCode: Integer;
 begin
-  if RegQueryDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstalledWireGuard', Ours) and (Ours = 0) then
+  Result := True;
+  if RegQueryDWordValue(HKLM, '{#ProductKey}', 'InstalledWireGuard', Ours) and (Ours = 0) then
     exit;
   if WireGuardHasOtherTunnels() then
     exit;
@@ -278,6 +254,31 @@ begin
       and RegQueryStringValue(HKLM, Root + '\' + Keys[I], 'DisplayName', Name) and (Name = 'WireGuard')
       and RegQueryStringValue(HKLM, Root + '\' + Keys[I], 'Publisher', Publisher) and (Pos('WireGuard', Publisher) = 1) then
       Exec(ExpandConstant('{sys}\msiexec.exe'), '/x ' + Keys[I] + ' /qn /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := not FileExists(ExpandConstant('{commonpf64}\WireGuard\wireguard.exe'));
+end;
+
+// Runs before our service starts. The network lock goes first: without it the PC is online whatever happens next. If it
+// cannot be removed now, the VPN stays and the service, which also removes both, tries again.
+procedure RemoveOldVpn();
+var
+  ResultCode: Integer;
+begin
+  if not HadVpn() then
+    exit;
+  if not Exec(ExpandConstant('{app}\{#ServiceExe}'), '--remove-network-lock', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    or (ResultCode <> 0) then
+  begin
+    Log('The old network lock could not be removed: ' + IntToStr(ResultCode));
+    exit;
+  end;
+  if not RemoveWireGuard() then
+  begin
+    Log('WireGuard could not be removed now');
+    exit;
+  end;
+  RegDeleteValue(HKLM, '{#ProductKey}', 'InstalledWireGuard');
+  RegDeleteValue(HKLM, '{#ConsentKey}', 'CertificateTrust');
+  RegDeleteValue(HKLM, '{#ConsentKey}', 'NetworkLock');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -290,10 +291,9 @@ begin
     // This makes the automatic silent upgrade work without a reboot. The [Run] section starts it again.
     Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(1500);
-    RememberWireGuard();      // before WriteConsent, which records our own version
     WriteConsent();
     if (not EditionOk) and (not WizardSilent()) then      // the silent automatic upgrade must never wait for a click
-      MsgBox('זוהתה מהדורת Windows Home. הסינון ברשת (VPN, חסימת גלישה, סינון תמונות) יפעל במלואו. ' +
+      MsgBox('זוהתה מהדורת Windows Home. הסינון ב-Google Chrome (תמונות, אתרים ופרסומות) יפעל במלואו. ' +
              'במהדורה זו דפדפנים אחרים וחנות Microsoft לא נחסמים מראש, אלא נסגרים מיד כשהם נפתחים. ' +
              'התוכנה תציג זאת כמגבלה.',
              mbInformation, MB_OK);
@@ -304,10 +304,11 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
   begin
-    // The service and its tunnel are gone by now ([UninstallRun]). Nothing of ours stays on the PC: the WireGuard
-    // component we brought, our data folder (logs, downloaded updates) and our registry key.
-    RemoveWireGuard();
+    // The service is gone by now ([UninstallRun]). Nothing of ours stays on the PC: our data folder (logs, downloaded
+    // updates), our registry key, and a WireGuard of the VPN versions that an upgrade could not remove.
+    if HadVpn() then
+      RemoveWireGuard();
     DelTree(ExpandConstant('{commonappdata}\FilterPhone'), True, True, True);
-    RegDeleteKeyIncludingSubkeys(HKLM, 'SOFTWARE\FilterPhone Desktop');
+    RegDeleteKeyIncludingSubkeys(HKLM, '{#ProductKey}');
   end;
 end;

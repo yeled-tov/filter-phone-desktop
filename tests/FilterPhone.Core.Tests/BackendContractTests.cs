@@ -2,8 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FilterPhone.Core.Api;
-using FilterPhone.Core.Trust;
-using FilterPhone.Core.Vpn;
 
 namespace FilterPhone.Core.Tests;
 
@@ -39,55 +37,25 @@ public sealed class BackendContractTests : IDisposable
     [Fact]
     public async Task Invalid_activation_code_is_refused()
     {
-        using var keys = WireGuardKeys.Generate();
-        var e = await Assert.ThrowsAsync<ApiException>(() => _client.EnrollAsync("WRONG-CODE1", keys.PublicKey, "pc", Uid(), default));
+        var e = await Assert.ThrowsAsync<ApiException>(() => _client.EnrollAsync("WRONG-CODE1", "pc", Uid(), default));
         Assert.Equal(ApiErrorKind.Forbidden, e.Kind);
         Assert.False(string.IsNullOrEmpty(e.ServerMessage));
     }
 
     [Fact]
-    public async Task Valid_enrollment_returns_a_usable_full_tunnel_configuration_and_ca()
+    public async Task Valid_enrollment_activates_a_pc_without_a_vpn()
     {
-        using var keys = WireGuardKeys.Generate();
-        var result = await _client.EnrollAsync(_info.Code, keys.PublicKey, "Contract PC", Uid(), default);
-
+        var result = await _client.EnrollAsync(_info.Code, "Contract PC", Uid(), default);
         Assert.Equal("active", result.Status);
         Assert.Equal(2, result.Level);
-        Assert.StartsWith("10.8.0.", result.Vpn.TunnelIPv4.ToString(), StringComparison.Ordinal);
-        Assert.Equal("vpn.filterphone.com", result.Vpn.Endpoint.Host);
-        Assert.NotNull(result.Vpn.EndpointFallback);
-        Assert.True(result.Vpn.EndpointFallback!.IsIpLiteral);
-        var ca = CaCertificateValidator.Validate(result.Ca, "", DateTimeOffset.UtcNow);
-        Assert.Equal(result.Ca.Sha256, ca.Sha256);
-
-        // The rendered configuration is accepted by our own parser end to end.
-        var conf = WireGuardConfigWriter.Render(result.Vpn, keys, result.Vpn.EndpointFallback);
-        Assert.Contains($"Address = {result.Vpn.TunnelIPv4}/32", conf, StringComparison.Ordinal);
 
         var device = await _client.GetDeviceAsync(result.Token, default);
         Assert.True(device.IsActive);
         Assert.Equal(result.DeviceId, device.DeviceId);
-        Assert.False(device.ViaVpn);          // the test client is not inside a tunnel; the server must say so
-        Assert.Equal(result.Vpn.TunnelIPv4.ToString(), device.VpnIp);
 
-        var bundle = await _client.GetVpnAsync(result.Token, default);
-        Assert.Equal(result.Vpn.Fingerprint(), bundle.Vpn.Fingerprint());
-        Assert.NotNull(bundle.Ca);
-    }
-
-    [Fact]
-    public async Task Each_device_gets_its_own_key_and_address_and_keys_cannot_be_reused()
-    {
-        using var a = WireGuardKeys.Generate();
-        using var b = WireGuardKeys.Generate();
-        var ra = await _client.EnrollAsync(_info.Code, a.PublicKey, "A", Uid(), default);
-        var rb = await _client.EnrollAsync(_info.Code, b.PublicKey, "B", Uid(), default);
-        Assert.NotEqual(ra.Vpn.TunnelIPv4, rb.Vpn.TunnelIPv4);
-        Assert.NotEqual(ra.Token, rb.Token);
-        Assert.NotEqual(ra.Vpn.PresharedKey, rb.Vpn.PresharedKey);
-
-        var e = await Assert.ThrowsAsync<ApiException>(() => _client.EnrollAsync(_info.Code, a.PublicKey, "A again", Uid(), default));
-        Assert.Equal(ApiErrorKind.Conflict, e.Kind);
+        var other = await _client.EnrollAsync(_info.Code, "Another PC", Uid(), default);
+        Assert.NotEqual(result.DeviceId, other.DeviceId);
+        Assert.NotEqual(result.Token, other.Token);
     }
 
     [Fact]
@@ -95,37 +63,37 @@ public sealed class BackendContractTests : IDisposable
     {
         var e = await Assert.ThrowsAsync<ApiException>(() => _client.GetDeviceAsync("not-a-real-token-not-a-real-token", default));
         Assert.Equal(ApiErrorKind.Unauthorized, e.Kind);
-        e = await Assert.ThrowsAsync<ApiException>(() => _client.GetVpnAsync("not-a-real-token-not-a-real-token", default));
-        Assert.Equal(ApiErrorKind.Unauthorized, e.Kind);
     }
 
     [Fact]
-    public async Task Heartbeat_and_rekey_are_accepted()
+    public async Task Heartbeat_gives_the_pc_its_own_filtering_dns_address()
     {
-        using var keys = WireGuardKeys.Generate();
-        var r = await _client.EnrollAsync(_info.Code, keys.PublicKey, "HB", Uid(), default);
-        var hb = await _client.HeartbeatAsync(r.Token, new HeartbeatReport
+        var r = await _client.EnrollAsync(_info.Code, "HB", Uid(), default);
+        var report = new HeartbeatReport
         {
             AppVersion = ProductConfig.Version,
             DeviceUid = Uid(),
-            VpnState = "DOWN",
-            KillSwitchActive = true,
-            TunnelAutoStart = true,
-            CaInstalled = true,
-        }, default);
+            Windows = new WindowsReport("Connecting", "Professional", "22631", null, new Dictionary<string, string>()),
+        };
+        var hb = await _client.HeartbeatAsync(r.Token, report, default);
         Assert.Equal("active", hb.Status);
         Assert.NotNull(hb.PolicyVersion);
+        Assert.True(hb.Controls!.BlockAds);
+        Assert.Null(hb.Controls.DnsTemplate);        // the harness has another address than the one in the template: refused
 
-        using var fresh = WireGuardKeys.Generate();
-        var rekeyed = await _client.RekeyAsync(r.Token, fresh.PublicKey, default);
-        Assert.Equal(r.Vpn.TunnelIPv4, rekeyed.Vpn.TunnelIPv4);   // same address and policy, new key only
+        // The address itself, as the server sends it to a PC that talks to the real host.
+        using var http = new HttpClient { BaseAddress = new Uri(_info.BaseUrl) };
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", r.Token);
+        var raw = await http.PostAsJsonAsync("/v1/device/heartbeat", new { app_version = "1", windows = new { overall = "Connecting", mode = "light" } });
+        var template = (await raw.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("windows").GetProperty("dns").GetProperty("template").GetString();
+        Assert.Contains($"/dns-query/{r.DeviceId}-", template, StringComparison.Ordinal);
+        Assert.True(Network.SecureDns.IsValidTemplate(template, new Uri("https://api.filterphone.com")), template);
     }
 
     [Fact]
     public async Task Server_records_the_windows_platform()
     {
-        using var keys = WireGuardKeys.Generate();
-        var r = await _client.EnrollAsync(_info.Code, keys.PublicKey, "Platform check", Uid(), default);
+        var r = await _client.EnrollAsync(_info.Code, "Platform check", Uid(), default);
         using var http = new HttpClient { BaseAddress = new Uri(_info.BaseUrl) };
         var login = await http.PostAsJsonAsync("/v1/admin/login", new { username = _info.AdminUser, password = _info.AdminPassword });
         login.EnsureSuccessStatusCode();
@@ -157,13 +125,11 @@ public sealed class BackendContractTests : IDisposable
     [Fact]
     public async Task Dashboard_controls_and_removal_codes_round_trip_or_are_absent_on_an_older_server()
     {
-        using var keys = WireGuardKeys.Generate();
-        var r = await _client.EnrollAsync(_info.Code, keys.PublicKey, "Removal check", Uid(), default);
+        var r = await _client.EnrollAsync(_info.Code, "Removal check", Uid(), default);
         var report = new HeartbeatReport
         {
             AppVersion = ProductConfig.Version,
             DeviceUid = Uid(),
-            VpnState = "UP",
             WantRemovalKey = true,
             Windows = new WindowsReport("Protected", "Professional", "22631", null,
                 Status.Layers.All.ToDictionary(l => l, _ => "ok")),
@@ -198,18 +164,15 @@ public sealed class BackendContractTests : IDisposable
     }
 
     [Fact]
-    public async Task A_pc_registers_waits_and_after_approval_gets_its_vpn_and_ca()
+    public async Task A_pc_registers_waits_and_is_active_after_approval()
     {
         var catalog = await _client.GetCatalogAsync(default);
         Assert.Equal([1, 2, 3], catalog.Levels.Select(l => l.Level));
         var option = catalog.ForPc.First(o => o.Popular);
 
-        using var keys = WireGuardKeys.Generate();
-        var reg = await _client.RegisterAsync(new RegistrationForm("בדיקת הרשמה", "050-7654321", "", 2, [option.Id], "", "מחשב בדיקה"),
-            keys.PublicKey, Uid(), default);
+        var reg = await _client.RegisterAsync(new RegistrationForm("בדיקת הרשמה", "050-7654321", "", 2, [option.Id], "", "מחשב בדיקה"), Uid(), default);
         Assert.Equal("pending", reg.Status);
         Assert.Equal("pending", (await _client.GetDeviceAsync(reg.Token, default)).Status);
-        await Assert.ThrowsAsync<ApiException>(() => _client.GetVpnAsync(reg.Token, default));   // nothing before approval
 
         using var admin = await AdminAsync();
         var requests = await admin.GetFromJsonAsync<JsonElement>("/v1/admin/requests");
@@ -221,18 +184,12 @@ public sealed class BackendContractTests : IDisposable
 
         var device = await _client.GetDeviceAsync(reg.Token, default);
         Assert.True(device.IsActive);
-        var bundle = await _client.GetVpnAsync(reg.Token, default);
-        Assert.NotNull(bundle.Ca);
-        CaCertificateValidator.Validate(bundle.Ca!, "", DateTimeOffset.UtcNow);
-        Assert.StartsWith("10.8.0.", bundle.Vpn.TunnelIPv4.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task A_pending_registration_can_be_withdrawn()
     {
-        using var keys = WireGuardKeys.Generate();
-        var reg = await _client.RegisterAsync(new RegistrationForm("ביטול בקשה", "050-7654322", "", 1, [], "", ""),
-            keys.PublicKey, Uid(), default);
+        var reg = await _client.RegisterAsync(new RegistrationForm("ביטול בקשה", "050-7654322", "", 1, [], "", ""), Uid(), default);
         await _client.CancelRegistrationAsync(reg.Token, default);
         var e = await Assert.ThrowsAsync<ApiException>(() => _client.GetDeviceAsync(reg.Token, default));
         Assert.Equal(ApiErrorKind.Unauthorized, e.Kind);

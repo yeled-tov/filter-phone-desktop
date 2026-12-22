@@ -24,7 +24,6 @@ public static partial class IpcProtocol
         public const string Status = "status";
         public const string Enroll = "enroll";
         public const string Verify = "verify";
-        public const string Reconnect = "reconnect";
         public const string Diagnostics = "diagnostics";
         /// <summary>Checks a removal code issued in the dashboard; on success the uninstall is authorized for a short time.</summary>
         public const string AuthorizeRemoval = "authorize_removal";
@@ -38,7 +37,7 @@ public static partial class IpcProtocol
         public const string CheckUpdate = "check_update";
 
         public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
-            { Status, Enroll, Verify, Reconnect, Diagnostics, AuthorizeRemoval, Catalog, Register, CancelRegistration, CheckUpdate };
+            { Status, Enroll, Verify, Diagnostics, AuthorizeRemoval, Catalog, Register, CancelRegistration, CheckUpdate };
     }
 
     public static class Errors

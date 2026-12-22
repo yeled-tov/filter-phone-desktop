@@ -16,29 +16,14 @@ public enum CheckState
 public static class Layers
 {
     public const string Enrollment = "enrollment";
-    public const string Tunnel = "tunnel";               // tunnel service running + fresh WireGuard handshake
-    public const string ServerPath = "server_path";      // server sees our API calls from the tunnel IP + traffic flows
-    public const string KillSwitch = "kill_switch";      // fail-closed WFP filters installed
-    public const string CaTrust = "ca_trust";            // filtering CA in LocalMachine\Root
-    public const string Interception = "interception";   // HTTPS from the internet is presented by the filtering proxy
-    public const string ImagePath = "image_path";        // an image request is handled by the filtering proxy
-    public const string ChromeOnly = "chrome_only";      // other browsers blocked by Windows application control
-    public const string ChromePolicy = "chrome_policy";  // Chrome machine policies (QUIC, DoH, proxy) applied
-    public const string StoreBlock = "store_block";      // Microsoft Store app blocked (optional, chosen at install)
-    // The light mode (no VPN): sites through the filtering DNS in Chrome, pictures checked inside Chrome.
     public const string SecureDns = "secure_dns";        // Chrome's secure-DNS policy set + this PC's DNS address answers
     public const string ChromeExtension = "chrome_extension";   // the on-device picture filter is installed in Chrome
+    public const string ChromeOnly = "chrome_only";      // other browsers blocked by Windows application control
+    public const string ChromePolicy = "chrome_policy";  // the Chrome settings the filtering relies on are in place
+    public const string StoreBlock = "store_block";      // Microsoft Store app blocked (optional, chosen at install)
 
-    /// <summary>The VPN mode's layers (the filtering happens on the server).</summary>
-    public static readonly string[] Vpn =
-        [Enrollment, Tunnel, ServerPath, KillSwitch, CaTrust, Interception, ImagePath, ChromeOnly, ChromePolicy, StoreBlock];
-
-    /// <summary>The light mode's layers.</summary>
-    public static readonly string[] Light = [Enrollment, SecureDns, ChromeExtension, ChromeOnly, ChromePolicy, StoreBlock];
-
-    public static readonly string[] All = [.. Vpn, SecureDns, ChromeExtension];
-
-    public static IReadOnlyList<string> For(bool light) => light ? Light : Vpn;
+    /// <summary>In the order the app shows them.</summary>
+    public static readonly string[] All = [Enrollment, SecureDns, ChromeExtension, ChromeOnly, ChromePolicy, StoreBlock];
 }
 
 public sealed record LayerCheck(string Layer, CheckState State, string Code, DateTimeOffset? CheckedAt)
@@ -52,9 +37,7 @@ public enum OverallState
     NotEnrolled,
     AwaitingApproval,       // registration sent; waiting for the administrator (usually after payment)
     RegistrationRejected,
-    SetupIncomplete,
     Connecting,
-    Reconnecting,
     ServerUnavailable,
     FilteringTestFailed,
     AdminActionRequired,
@@ -74,14 +57,10 @@ public sealed record ProtectionSnapshot
     public string? LevelName { get; init; }
     public string? ServerStatus { get; init; }
     public string? ServerMessage { get; init; }
-    public string? TunnelAddress { get; init; }
-    public DateTimeOffset? LastHandshake { get; init; }
     public DateTimeOffset? LastVerified { get; init; }
     public DateTimeOffset? ProtectedSince { get; init; }
     /// <summary>When Overall is Paused: the moment the dashboard-set maintenance pause ends; null otherwise.</summary>
     public DateTimeOffset? PausedUntil { get; init; }
-    /// <summary>The light mode: no VPN; pictures are checked inside Chrome and sites through the filtering DNS.</summary>
-    public bool LightMode { get; init; }
     public string Version { get; init; } = ProductConfig.Version;
     public string WindowsEdition { get; init; } = string.Empty;
     public string WindowsBuild { get; init; } = string.Empty;

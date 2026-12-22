@@ -3,16 +3,13 @@ using System.Text;
 namespace FilterPhone.Service.Infrastructure;
 
 /// <summary>
-/// Device secrets: the API token, the WireGuard private key and the server VPN settings.
+/// Device secrets: the API token and the key that verifies removal codes.
 /// Each is encrypted with DPAPI under LocalSystem (only SYSTEM can decrypt) with product-specific entropy,
 /// and stored in a folder that only SYSTEM and Administrators can read. Nothing here is ever logged.
 /// </summary>
 internal static class SecretStore
 {
     public const string Token = "device-token";
-    public const string PrivateKey = "wg-private-key";
-    public const string VpnJson = "vpn-settings";
-    public const string CaPem = "filtering-ca";
     public const string RemovalKey = "removal-key";       // verifies removal codes issued in the dashboard
 
     private static readonly byte[] Entropy = "FilterPhone.Desktop.SecretStore.v1"u8.ToArray();
@@ -22,7 +19,7 @@ internal static class SecretStore
         var bytes = Encoding.UTF8.GetBytes(value);
         try
         {
-            SecureDirectory.WriteAllBytesAtomic(PathOf(name), Dpapi.Protect(bytes, null, Entropy));
+            SecureDirectory.WriteAllBytesAtomic(PathOf(name), Dpapi.Protect(bytes, Entropy));
         }
         finally
         {
@@ -69,7 +66,7 @@ internal static class SecretStore
 
     public static void DeleteAll()
     {
-        foreach (var n in new[] { Token, PrivateKey, VpnJson, CaPem, RemovalKey })
+        foreach (var n in new[] { Token, RemovalKey })
         {
             Delete(n);
         }

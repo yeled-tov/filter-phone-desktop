@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FilterPhone.Core.Api;
-using FilterPhone.Core.Vpn;
 
 namespace FilterPhone.Core.Tests;
 
@@ -24,21 +23,19 @@ internal sealed class FakeHandler(Func<HttpRequestMessage, string?, HttpResponse
 public class ApiClientTests
 {
     private static readonly Uri Base = new("https://api.filterphone.com");
-    private const string CaPem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
 
-    private static string EnrollResponse(string vpn) =>
+    /// <summary>The server's answer also has the phone's VPN settings and filtering CA, which a PC ignores.</summary>
+    private static readonly string EnrollResponse =
         "{\"device_id\": 7, \"token\": \"" + new string('t', 43) + "\", \"status\": \"active\", \"level\": 2, " +
-        "\"level_name\": \"בינוני\", \"vpn\": " + vpn + ", \"ca\": {\"pem\": " + JsonSerializer.Serialize(CaPem) +
-        ", \"sha256\": \"ABCDEF\", \"name\": \"FilterPhone CA\"}}";
+        "\"level_name\": \"בינוני\", \"vpn\": {\"address\": \"10.8.0.10/32\"}, \"ca\": {\"pem\": \"x\"}}";
 
     [Fact]
     public async Task Enroll_sends_only_public_metadata_to_the_verified_route()
     {
-        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.Created, EnrollResponse(TestData.VpnJson())));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        using var keys = WireGuardKeys.Generate();
+        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.Created, EnrollResponse));
+        using var client = new FilterPhoneApiClient(Base, handler);
 
-        var result = await client.EnrollAsync(" ABCDE-FGHJK ", keys.PublicKey, "מחשב Windows", "0123456789abcdef0123456789abcdef", default);
+        var result = await client.EnrollAsync(" ABCDE-FGHJK ", "מחשב Windows", "0123456789abcdef0123456789abcdef", default);
 
         var (req, body) = Assert.Single(handler.Calls);
         Assert.Equal(HttpMethod.Post, req.Method);
@@ -47,28 +44,35 @@ public class ApiClientTests
         using var doc = JsonDocument.Parse(body!);
         var o = doc.RootElement;
         Assert.Equal("ABCDE-FGHJK", o.GetProperty("code").GetString());
-        Assert.Equal(keys.PublicKey, o.GetProperty("public_key").GetString());
         Assert.Equal("windows", o.GetProperty("platform").GetString());
         Assert.Equal("מחשב Windows", o.GetProperty("name").GetString());
         Assert.Equal("0123456789abcdef0123456789abcdef", o.GetProperty("device_uid").GetString());
-        Assert.DoesNotContain(keys.PrivateKeyBase64(), body!, StringComparison.Ordinal);
         Assert.Equal(6, o.EnumerateObject().Count()); // code, public_key, name, platform, app_version, device_uid
 
         Assert.Equal(7, result.DeviceId);
         Assert.Equal(2, result.Level);
-        Assert.Equal("abcdef", result.Ca.Sha256);
-        Assert.Equal(IPAddress.Parse("10.8.0.10"), result.Vpn.TunnelIPv4);
         Assert.DoesNotContain(result.Token, result.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("\"ca\"", result.VpnJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_key_the_server_requires_is_random_and_different_every_time()
+    {
+        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.Created, EnrollResponse));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        await client.EnrollAsync("ABCDE-FGHJK", "pc", "", default);
+        await client.EnrollAsync("ABCDE-FGHJK", "pc", "", default);
+        var keys = handler.Calls.Select(c => JsonDocument.Parse(c.Body!).RootElement.GetProperty("public_key").GetString()!).ToList();
+        Assert.All(keys, k => Assert.Equal(32, Convert.FromBase64String(k).Length));
+        Assert.All(keys, k => Assert.Equal(44, k.Length));       // the server's rule (security.is_wg_key)
+        Assert.NotEqual(keys[0], keys[1]);
     }
 
     [Fact]
     public async Task Transfer_codes_use_the_transfer_route()
     {
-        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.Created, EnrollResponse(TestData.VpnJson())));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        using var keys = WireGuardKeys.Generate();
-        await client.EnrollAsync("FPT-abcdefghijklmnop_-123", keys.PublicKey, "pc", "", default);
+        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.Created, EnrollResponse));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        await client.EnrollAsync("FPT-abcdefghijklmnop_-123", "pc", "", default);
         var (req, body) = Assert.Single(handler.Calls);
         Assert.Equal("/v1/transfer", req.RequestUri!.AbsolutePath);
         Assert.Contains("\"token\":\"FPT-abcdefghijklmnop_-123\"", body, StringComparison.Ordinal);
@@ -80,9 +84,8 @@ public class ApiClientTests
     {
         var handler = new FakeHandler((_, _) =>
             FakeHandler.Json(HttpStatusCode.Forbidden, "{\"error\": \"קוד ההפעלה לא תקין או שפג תוקפו\"}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        using var keys = WireGuardKeys.Generate();
-        var e = await Assert.ThrowsAsync<ApiException>(() => client.EnrollAsync("WRONG-CODE1", keys.PublicKey, "pc", "", default));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var e = await Assert.ThrowsAsync<ApiException>(() => client.EnrollAsync("WRONG-CODE1", "pc", "", default));
         Assert.Equal(ApiErrorKind.Forbidden, e.Kind);
         Assert.Equal(403, e.Status);
         Assert.Equal("קוד ההפעלה לא תקין או שפג תוקפו", e.ServerMessage);
@@ -97,9 +100,8 @@ public class ApiClientTests
     public async Task Malformed_codes_are_rejected_before_any_request(string code)
     {
         var handler = new FakeHandler((_, _) => throw new InvalidOperationException("must not be called"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        using var keys = WireGuardKeys.Generate();
-        await Assert.ThrowsAsync<ArgumentException>(() => client.EnrollAsync(code, keys.PublicKey, "pc", "", default));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        await Assert.ThrowsAsync<ArgumentException>(() => client.EnrollAsync(code, "pc", "", default));
         Assert.Empty(handler.Calls);
     }
 
@@ -112,7 +114,7 @@ public class ApiClientTests
     public async Task Http_errors_map_to_kinds(HttpStatusCode code, ApiErrorKind kind, bool transient)
     {
         var handler = new FakeHandler((_, _) => new HttpResponseMessage(code) { Content = new StringContent("not json") });
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
+        using var client = new FilterPhoneApiClient(Base, handler);
         var e = await Assert.ThrowsAsync<ApiException>(() => client.GetDeviceAsync("token-token-token-token", default));
         Assert.Equal(kind, e.Kind);
         Assert.Equal(transient, e.IsTransient);
@@ -123,7 +125,7 @@ public class ApiClientTests
     public async Task Network_failure_is_transient()
     {
         var handler = new FakeHandler((_, _) => throw new HttpRequestException("connection refused"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
+        using var client = new FilterPhoneApiClient(Base, handler);
         var e = await Assert.ThrowsAsync<ApiException>(() => client.GetDeviceAsync("tok", default));
         Assert.Equal(ApiErrorKind.Network, e.Kind);
         Assert.True(e.IsTransient);
@@ -133,24 +135,13 @@ public class ApiClientTests
     public async Task Timeout_is_reported_as_timeout()
     {
         var handler = new FakeHandler((_, _) => throw new TaskCanceledException("timeout"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        var e = await Assert.ThrowsAsync<ApiException>(() => client.GetVpnAsync("tok", default));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var e = await Assert.ThrowsAsync<ApiException>(() => client.GetDeviceAsync("tok", default));
         Assert.Equal(ApiErrorKind.Timeout, e.Kind);
     }
 
     [Fact]
-    public async Task Incomplete_vpn_configuration_is_an_invalid_response()
-    {
-        var handler = new FakeHandler((_, _) =>
-            FakeHandler.Json(HttpStatusCode.OK, TestData.VpnJson(allowed: "[\"0.0.0.0/0\"]")));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        var e = await Assert.ThrowsAsync<ApiException>(() => client.GetVpnAsync("tok", default));
-        Assert.Equal(ApiErrorKind.InvalidResponse, e.Kind);
-        Assert.IsType<VpnConfigException>(e.InnerException);
-    }
-
-    [Fact]
-    public async Task Device_status_reads_via_vpn_and_support_number()
+    public async Task Device_status_reads_the_state_and_support_number()
     {
         var handler = new FakeHandler((req, _) =>
         {
@@ -161,44 +152,11 @@ public class ApiClientTests
                  "support": {"unread": 0, "whatsapp": "972500000000"}}
                 """);
         });
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
+        using var client = new FilterPhoneApiClient(Base, handler);
         var d = await client.GetDeviceAsync("secret-token", default);
         Assert.True(d.IsActive);
-        Assert.True(d.ViaVpn);
-        Assert.Equal("10.8.0.10", d.VpnIp);
         Assert.Equal(900, d.HeartbeatIntervalSeconds);
         Assert.Equal("972500000000", d.SupportWhatsApp);
-    }
-
-    [Fact]
-    public async Task Heartbeat_sends_only_sanitised_fields()
-    {
-        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
-            "{\"server_time\": 1, \"status\": \"active\", \"policy_version\": 4, \"interval_s\": 900, \"message\": \"\"}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        var r = await client.HeartbeatAsync("tok", new HeartbeatReport
-        {
-            AppVersion = "1.0.0",
-            DeviceUid = "0123456789abcdef",
-            VpnState = "UP",
-            HandshakeAgeSeconds = 12,
-            KillSwitchActive = true,
-            TunnelAutoStart = true,
-            CaInstalled = true,
-            PolicyVersion = 4,
-            DataOk = true,
-            VpnError = new string('x', 300),
-        }, default);
-        Assert.Equal(4, r.PolicyVersion);
-        var body = handler.Calls[0].Body!;
-        using var doc = JsonDocument.Parse(body);
-        var vpn = doc.RootElement.GetProperty("vpn");
-        Assert.Equal("UP", vpn.GetProperty("state").GetString());
-        Assert.True(vpn.GetProperty("lockdown").GetBoolean());
-        Assert.True(vpn.GetProperty("always_on").GetBoolean());
-        Assert.Equal(80, vpn.GetProperty("error").GetString()!.Length);
-        Assert.True(doc.RootElement.GetProperty("ca_installed").GetBoolean());
-        Assert.Equal("/v1/device/heartbeat", handler.Calls[0].Request.RequestUri!.AbsolutePath);
     }
 
     [Fact]
@@ -209,15 +167,14 @@ public class ApiClientTests
             "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
             "\"windows\": {\"chrome_only\": true, \"block_store\": false, \"block_copilot\": true, " +
             "\"removal_key\": \"" + key + "\"}}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
+        using var client = new FilterPhoneApiClient(Base, handler);
         var r = await client.HeartbeatAsync("tok", new HeartbeatReport
         {
             AppVersion = "1.0.0",
             DeviceUid = "0123456789abcdef",
-            VpnState = "UP",
             WantRemovalKey = true,
             Windows = new WindowsReport("Protected", "Professional", "22631", 1_700_000_000,
-                new Dictionary<string, string> { ["kill_switch"] = "ok", ["store_block"] = "unsupported", ["secret"] = "x" }),
+                new Dictionary<string, string> { ["chrome_only"] = "ok", ["store_block"] = "unsupported", ["secret"] = "x" }),
         }, default);
         Assert.True(r.Controls!.ChromeOnly);
         Assert.False(r.Controls.BlockStore);
@@ -227,7 +184,7 @@ public class ApiClientTests
         Assert.DoesNotContain(key, r.ToString(), StringComparison.Ordinal);
         using var doc = JsonDocument.Parse(handler.Calls[0].Body!);
         var win = doc.RootElement.GetProperty("windows");
-        Assert.Equal("ok", win.GetProperty("kill_switch").GetString());
+        Assert.Equal("ok", win.GetProperty("chrome_only").GetString());
         Assert.Equal("unsupported", win.GetProperty("store_block").GetString());
         Assert.Equal("Professional", win.GetProperty("edition").GetString());
         Assert.False(win.TryGetProperty("secret", out _));            // only known layers are sent
@@ -240,8 +197,8 @@ public class ApiClientTests
         var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
             "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
             "\"windows\": {\"chrome_only\": \"no\", \"removal_key\": \"short\"}}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef", VpnState = "UP" }, default);
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef" }, default);
         Assert.True(r.Controls!.ChromeOnly && r.Controls.BlockStore);   // malformed values never weaken protection
         Assert.All(DesktopControls.ExtraNames, n => Assert.False(r.Controls.Extra(n)));
         Assert.Null(r.RemovalKey);
@@ -250,32 +207,24 @@ public class ApiClientTests
 
         var old = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
             "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"}"));
-        using var oldClient = new FilterPhoneApiClient(Base, handler: old);
-        var o = await oldClient.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef", VpnState = "UP" }, default);
+        using var oldClient = new FilterPhoneApiClient(Base, old);
+        var o = await oldClient.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef" }, default);
         Assert.Null(o.Controls);
         Assert.Null(o.RemovalKey);
     }
 
-    [Fact]
-    public async Task Heartbeat_reads_ad_blocking_and_keeps_only_valid_exception_sites()
+    [Theory]
+    [InlineData(", \"block_ads\": true", true)]
+    [InlineData(", \"block_ads\": false", false)]
+    [InlineData("", true)]                                  // on unless the dashboard turned it off
+    public async Task Heartbeat_reads_ad_blocking(string field, bool on)
     {
         var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
             "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
-            "\"windows\": {\"chrome_only\": true, \"block_store\": true, \"block_ads\": true, " +
-            "\"ad_allow_sites\": [\"News.Example\", \"bad host\", 5, \"x\", \"shop.example\"]}}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef", VpnState = "UP" }, default);
-        Assert.True(r.Controls!.BlockAds);
-        Assert.Equal(new[] { "news.example", "shop.example" }, r.Controls.AdAllowSites);
-
-        // An older server sends neither: the extension stays off (that server still blocks ads in DNS).
-        var old = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
-            "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
-            "\"windows\": {\"chrome_only\": true, \"block_store\": true}}"));
-        using var oldClient = new FilterPhoneApiClient(Base, handler: old);
-        var o = await oldClient.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef", VpnState = "UP" }, default);
-        Assert.False(o.Controls!.BlockAds);
-        Assert.Empty(o.Controls.AdAllowSites);
+            "\"windows\": {\"chrome_only\": true, \"block_store\": true" + field + "}}"));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef" }, default);
+        Assert.Equal(on, r.Controls!.BlockAds);
     }
 
     [Fact]
@@ -285,8 +234,8 @@ public class ApiClientTests
         var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
             "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"," +
             $"\"paused\": {{\"until\": {until}, \"reason\": \"maintenance\"}}}}"));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef", VpnState = "UP" }, default);
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef" }, default);
         Assert.Equal(until, r.PausedUntil!.Value.ToUnixTimeSeconds());
         Assert.True(r.IsPaused(DateTimeOffset.UtcNow));
         Assert.False(r.IsPaused(DateTimeOffset.UtcNow.AddHours(1)));
@@ -294,21 +243,9 @@ public class ApiClientTests
         // No pause block => not paused (older server, or an active PC).
         var none = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
             "{\"status\": \"active\", \"policy_version\": 1, \"interval_s\": 900, \"message\": \"\"}"));
-        using var noneClient = new FilterPhoneApiClient(Base, handler: none);
-        var n = await noneClient.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef", VpnState = "UP" }, default);
+        using var noneClient = new FilterPhoneApiClient(Base, none);
+        var n = await noneClient.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef" }, default);
         Assert.Null(n.PausedUntil);
         Assert.False(n.IsPaused(DateTimeOffset.UtcNow));
-    }
-
-    [Fact]
-    public async Task Rekey_validates_the_new_public_key()
-    {
-        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK, TestData.VpnJson()));
-        using var client = new FilterPhoneApiClient(Base, handler: handler);
-        await Assert.ThrowsAsync<ArgumentException>(() => client.RekeyAsync("tok", "bad", default));
-        using var keys = WireGuardKeys.Generate();
-        var bundle = await client.RekeyAsync("tok", keys.PublicKey, default);
-        Assert.Equal("/v1/device/rekey", handler.Calls[0].Request.RequestUri!.AbsolutePath);
-        Assert.Null(bundle.Ca);
     }
 }

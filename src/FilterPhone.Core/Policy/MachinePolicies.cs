@@ -14,7 +14,7 @@ public enum RegistryValueKind
 public sealed record PolicyValue(string KeyPath, string Name, RegistryValueKind Kind, object Value);
 
 /// <summary>
-/// Supported machine policies that close bypasses the network filter cannot see. Chrome policies only
+/// Supported machine policies the filtering in Chrome relies on. Chrome policies only
 /// configure Chrome; they are not what blocks other browsers (that is AppLocker, see AppLockerPolicyBuilder).
 /// </summary>
 public static class MachinePolicies
@@ -24,23 +24,12 @@ public static class MachinePolicies
     public const string SystemKey = @"SOFTWARE\Policies\Microsoft\Windows\System";
     public const string StoreKey = @"SOFTWARE\Policies\Microsoft\WindowsStore";
 
-    public static IReadOnlyList<PolicyValue> Chrome { get; } =
-    [
-        // The server rejects QUIC (UDP 443) from the tunnel so traffic reaches the filtering proxy over TCP;
-        // turning QUIC off avoids the fallback delay.
-        new(ChromeKey, "QuicAllowed", RegistryValueKind.DWord, 0),
-        // Chrome's own DNS-over-HTTPS would bypass the per-device DNS filtering (AdGuard on the VPN server).
-        new(ChromeKey, "DnsOverHttpsMode", RegistryValueKind.Text, "off"),
-        // A proxy configured in Chrome (or by an extension) could carry traffic to a non-filtered port.
-        new(ChromeKey, "ProxyMode", RegistryValueKind.Text, "direct"),
-    ];
-
     /// <summary>
-    /// The light mode (no VPN): Chrome resolves every name through this PC's own filtering DNS address (secure
-    /// DNS only — never a fallback to the provider's DNS), and the windows in which an extension cannot run
-    /// (Incognito, Guest) are turned off, so the on-device picture filter sees every page.
+    /// The Chrome settings the filtering relies on: Chrome resolves every name through this PC's own filtering DNS
+    /// address (secure DNS only — never a fallback to the provider's DNS), and nothing may open a page the picture
+    /// filter does not run in.
     /// </summary>
-    public static IReadOnlyList<PolicyValue> ChromeLight(string dohTemplate) =>
+    public static IReadOnlyList<PolicyValue> Chrome(string dohTemplate) =>
     [
         new(ChromeKey, "DnsOverHttpsMode", RegistryValueKind.Text, "secure"),
         new(ChromeKey, "DnsOverHttpsTemplates", RegistryValueKind.Text, dohTemplate),
@@ -53,15 +42,30 @@ public static class MachinePolicies
         new(ChromeKey, "BrowserGuestModeEnabled", RegistryValueKind.DWord, 0),
         // A new Chrome profile would browse for a few minutes before Chrome has downloaded the picture filter into it.
         new(ChromeKey, "BrowserAddPersonEnabled", RegistryValueKind.DWord, 0),
+        // Chrome's own task manager can end an extension's process.
+        new(ChromeKey, "TaskManagerEndProcessEnabled", RegistryValueKind.DWord, 0),
     ];
 
-    /// <summary>Every Chrome value either mode may set (the template's value is only a placeholder here).</summary>
-    public static IReadOnlyList<PolicyValue> ChromeAll { get; } =
-        [.. Chrome, .. ChromeLight(string.Empty).Where(l => !Chrome.Any(c => c.Name == l.Name))];
+    /// <summary>
+    /// Chrome values of the VPN versions (up to 0.9), which this version puts back as they were: QUIC off for the
+    /// filtering proxy, and Chrome's own secure DNS off.
+    /// </summary>
+    private static readonly PolicyValue[] OldChrome =
+    [
+        new(ChromeKey, "QuicAllowed", RegistryValueKind.DWord, 0),
+        new(ChromeKey, "DnsOverHttpsMode", RegistryValueKind.Text, "off"),
+    ];
+
+    /// <summary>Values only the VPN versions set: restored as soon as this version runs.</summary>
+    public static IReadOnlyList<PolicyValue> RetiredChrome { get; } =
+        [.. OldChrome.Where(o => Chrome(string.Empty).All(c => c.Name != o.Name))];
+
+    /// <summary>Every Chrome value any version may have set (the template's value is only a placeholder here).</summary>
+    public static IReadOnlyList<PolicyValue> ChromeAll { get; } = [.. Chrome(string.Empty), .. RetiredChrome];
 
     /// <summary>
-    /// Whether <paramref name="value"/> is what this product itself writes for that policy (in either mode; for the
-    /// light mode's DNS address, any address of our own API host). Such a value found before we set anything is a
+    /// Whether <paramref name="value"/> is what this product itself writes for that policy (in any version; for the
+    /// DNS address, any address of our own API host). Such a value found before we set anything is a
     /// leftover of an earlier install, not the PC's own setting: it is never kept as the "original" to restore,
     /// because restoring it would leave our policy — and "managed by your organization" — behind for good.
     /// </summary>
@@ -84,7 +88,7 @@ public static class MachinePolicies
         {
             return SecureDns.IsValidTemplate(value, apiBase);
         }
-        return Chrome.Concat(ChromeLight(string.Empty))
+        return Chrome(string.Empty).Concat(OldChrome)
             .Any(c => c.Name == policy.Name && Convert.ToString(c.Value, CultureInfo.InvariantCulture) == value);
     }
 
@@ -97,6 +101,7 @@ public static class MachinePolicies
         ChromeKey + @"\3rdparty\extensions",
         ChromeKey + @"\3rdparty",
         ChromeKey + @"\ExtensionInstallForcelist",
+        ChromeKey + @"\URLBlocklist",
     ];
 
     public static IReadOnlyList<PolicyValue> Windows(string defaultAssociationsPath) =>

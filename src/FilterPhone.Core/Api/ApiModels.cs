@@ -1,26 +1,13 @@
 using System.Text.Json;
-using FilterPhone.Core.Trust;
-using FilterPhone.Core.Vpn;
 
 namespace FilterPhone.Core.Api;
 
 /// <summary>Result of <c>POST /v1/enroll</c> or <c>POST /v1/transfer</c> (server: Services.enroll / transfer_enroll).</summary>
-public sealed record EnrollmentResult(
-    int DeviceId,
-    string Token,
-    string Status,
-    int Level,
-    string LevelName,
-    VpnSettings Vpn,
-    string VpnJson,
-    CaInfo Ca)
+public sealed record EnrollmentResult(int DeviceId, string Token, string Status, int Level, string LevelName)
 {
     public override string ToString() =>
         $"EnrollmentResult(device={DeviceId}, status={Status}, level={Level}, token=<redacted>)";
 }
-
-/// <summary><c>GET /v1/device/vpn</c> and <c>POST /v1/device/rekey</c>: VPN settings plus the filtering CA.</summary>
-public sealed record VpnBundle(VpnSettings Vpn, string VpnJson, CaInfo? Ca);
 
 /// <summary>Subset of <c>GET /v1/device</c> (Services.device_status) that the desktop client uses.</summary>
 public sealed record DeviceInfo(
@@ -30,8 +17,6 @@ public sealed record DeviceInfo(
     int Level,
     string LevelName,
     string Message,
-    bool? ViaVpn,
-    string? VpnIp,
     int HeartbeatIntervalSeconds,
     string SupportWhatsApp,
     long ServerTime)
@@ -75,16 +60,13 @@ public sealed record DesktopControls(bool ChromeOnly, bool BlockStore, IReadOnly
     public bool Extra(string name) => Extras.TryGetValue(name, out var on) && on;
 
     /// <summary>
-    /// Ad blocking in Chrome by the policy-installed uBlock Origin Lite extension (server: block_ads). Off when the
-    /// server does not send it: an older server still blocks ads in DNS, so nothing changes on this PC.
+    /// Ad blocking in Chrome by an extension the user manages from its own button (server: block_ads). On unless the
+    /// dashboard turned it off.
     /// </summary>
-    public bool BlockAds { get; init; }
-
-    /// <summary>Sites where the extension does not block ads (server: ad_allow_sites); hostnames only.</summary>
-    public IReadOnlyList<string> AdAllowSites { get; init; } = [];
+    public bool BlockAds { get; init; } = true;
 
     /// <summary>
-    /// This PC's own filtering DNS address for the light mode (server: windows.dns.template), already checked to be
+    /// This PC's own filtering DNS address (server: windows.dns.template), already checked to be
     /// on the product's API host (<see cref="Network.SecureDns.IsValidTemplate"/>); null when not sent or not valid.
     /// </summary>
     public string? DnsTemplate { get; init; }
@@ -92,11 +74,7 @@ public sealed record DesktopControls(bool ChromeOnly, bool BlockStore, IReadOnly
 
 /// <summary>What the PC verified, per protection layer, for the dashboard (server: heartbeat "windows").</summary>
 public sealed record WindowsReport(string Overall, string Edition, string Build, long? ProtectedSince,
-    IReadOnlyDictionary<string, string> Layers)
-{
-    /// <summary>"light" (no VPN: filtering inside Chrome and through the filtering DNS) or "vpn".</summary>
-    public string Mode { get; init; } = "vpn";
-}
+    IReadOnlyDictionary<string, string> Layers);
 
 /// <summary>
 /// What the desktop client reports in a heartbeat. Only fields the server keeps
@@ -107,17 +85,6 @@ public sealed record HeartbeatReport
     public required string AppVersion { get; init; }
     public required string DeviceUid { get; init; }
     public int? PolicyVersion { get; init; }
-    public bool? CaInstalled { get; init; }
-    public required string VpnState { get; init; }          // "UP" / "DOWN"
-    public int? HandshakeAgeSeconds { get; init; }
-    public bool? TunnelAutoStart { get; init; }              // reported as vpn.always_on
-    public bool? KillSwitchActive { get; init; }             // reported as vpn.lockdown
-    public int Reconnects { get; init; }
-    public string? VpnError { get; init; }
-    public bool? DataOk { get; init; }
-    public string? DataError { get; init; }
-    public int DataFails { get; init; }
-    public int? DataFailAgeSeconds { get; init; }
     public WindowsReport? Windows { get; init; }
     /// <summary>Ask the server for this PC's removal-code key (until the PC holds one).</summary>
     public bool WantRemovalKey { get; init; }
@@ -130,21 +97,6 @@ public sealed record HeartbeatReport
             ["device_uid"] = DeviceUid,
             ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         };
-        // The light mode has no tunnel and no filtering certificate: nothing to report about them (an empty
-        // report would read as "VPN down" on the server).
-        if (Windows?.Mode != "light")
-        {
-            var vpn = new Dictionary<string, object?> { ["state"] = VpnState, ["reconnects"] = Reconnects, ["data_fails"] = DataFails };
-            AddIf(vpn, "handshake_age_s", HandshakeAgeSeconds);
-            AddIf(vpn, "always_on", TunnelAutoStart);
-            AddIf(vpn, "lockdown", KillSwitchActive);
-            AddIf(vpn, "error", Truncate(VpnError));
-            AddIf(vpn, "data_ok", DataOk);
-            AddIf(vpn, "data_error", Truncate(DataError));
-            AddIf(vpn, "data_fail_age_s", DataFailAgeSeconds);
-            body["vpn"] = vpn;
-            AddIf(body, "ca_installed", CaInstalled);
-        }
         AddIf(body, "policy_version", PolicyVersion);
         if (Windows is { } w)
         {
@@ -153,7 +105,7 @@ public sealed record HeartbeatReport
                 ["overall"] = Truncate(w.Overall),
                 ["edition"] = Truncate(w.Edition),
                 ["build"] = Truncate(w.Build),
-                ["mode"] = w.Mode == "light" ? "light" : "vpn",
+                ["mode"] = "light",        // the server's name for a PC without a VPN
             };
             AddIf(win, "protected_since", w.ProtectedSince);
             foreach (var (layer, state) in w.Layers)

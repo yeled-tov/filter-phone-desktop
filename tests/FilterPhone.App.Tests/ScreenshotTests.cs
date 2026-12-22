@@ -213,7 +213,7 @@ public sealed class ScreenshotTests
             vm = new MainViewModel();
             vm.ApplyForPreview(new ProtectionSnapshot
             {
-                Overall = OverallState.Protected,
+                Overall = OverallState.Connecting,
                 Checks = Checks(CheckState.Ok, (Layers.ChromeExtension, CheckState.Pending, "not_installed_yet")),
                 DeviceId = 44,
                 LevelName = "מחמיר",

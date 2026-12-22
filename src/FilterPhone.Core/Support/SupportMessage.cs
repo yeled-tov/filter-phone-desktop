@@ -6,7 +6,7 @@ namespace FilterPhone.Core.Support;
 /// <summary>
 /// Builds the prepared support message and the links that open WhatsApp or the mail client. The message
 /// only ever contains the device number, app version and protection state: never the activation code,
-/// token, keys, VPN configuration or browsing data. The user edits it before anything is sent.
+/// token, keys or browsing data. The user edits it before anything is sent.
 /// </summary>
 public static class SupportMessage
 {
@@ -72,11 +72,9 @@ public static class StateText
     {
         OverallState.Protected => "ההגנה פעילה ומאומתת",
         OverallState.ProtectedWithLimitations => "ההגנה פעילה, עם מגבלות במחשב הזה",
-        OverallState.Connecting => "מתחבר ומאמת",
-        OverallState.Reconnecting => "מתחבר מחדש",
+        OverallState.Connecting => "מכין את הסינון",
         OverallState.ServerUnavailable => "השרת לא זמין",
         OverallState.FilteringTestFailed => "בדיקת הסינון נכשלה",
-        OverallState.SetupIncomplete => "ההתקנה לא הושלמה",
         OverallState.AdminActionRequired => "נדרשת פעולת מנהל",
         OverallState.DeviceInactive => "המכשיר לא פעיל בשרת",
         OverallState.Paused => "ההגנה מושהית (מצב תחזוקה)",

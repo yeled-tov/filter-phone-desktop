@@ -45,13 +45,13 @@ public sealed class BrowserWatchdogTests : IDisposable
         }
     }
 
-    private Process StartFakeBrowser(string name)
+    private Process StartFakeBrowser(string name, string options = "")
     {
-        var exe = Path.Combine(_dir, name);
+        var exe = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, Guid.NewGuid().ToString("N"))).FullName, name);
         File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), exe, overwrite: true);
         var p = Process.Start(new ProcessStartInfo(exe)
         {
-            Arguments = "/c ping 127.0.0.1 -n 60 >nul",
+            Arguments = "/c ping 127.0.0.1 -n 60 >nul & rem " + options,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
@@ -65,7 +65,7 @@ public sealed class BrowserWatchdogTests : IDisposable
     [Fact]
     public void Terminates_a_process_the_predicate_marks_as_a_blocked_browser()
     {
-        var watchdog = new BrowserWatchdog(NullLogger<BrowserWatchdog>.Instance);
+        var watchdog = new BrowserWatchdog(NullLogger<BrowserWatchdog>.Instance, () => true);
         using var fake = StartFakeBrowser("fakebrowser.exe");
         var killed = watchdog.ScanAndTerminate(s => string.Equals(s.FileName, "fakebrowser.exe", StringComparison.OrdinalIgnoreCase), NullLogger.Instance);
         Assert.True(killed >= 1);
@@ -76,7 +76,7 @@ public sealed class BrowserWatchdogTests : IDisposable
     [Fact]
     public void Leaves_processes_the_predicate_allows_running()
     {
-        var watchdog = new BrowserWatchdog(NullLogger<BrowserWatchdog>.Instance);
+        var watchdog = new BrowserWatchdog(NullLogger<BrowserWatchdog>.Instance, () => true);
         using var fake = StartFakeBrowser("allowed.exe");
         try
         {
@@ -94,7 +94,7 @@ public sealed class BrowserWatchdogTests : IDisposable
     public void Never_terminates_processes_under_the_windows_directory()
     {
         // A predicate that would match cmd.exe must not kill the real System32 cmd processes (system-dir skip).
-        var watchdog = new BrowserWatchdog(NullLogger<BrowserWatchdog>.Instance);
+        var watchdog = new BrowserWatchdog(NullLogger<BrowserWatchdog>.Instance, () => true);
         using var systemCmd = Process.Start(new ProcessStartInfo(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"))
         {
@@ -129,5 +129,26 @@ public sealed class BrowserWatchdogTests : IDisposable
         Assert.True(BrowserWatchdog.Decide(edge, blockBrowsers: true, blockStore: false));
         Assert.False(BrowserWatchdog.Decide(edge, blockBrowsers: false, blockStore: true));
         Assert.False(BrowserWatchdog.Decide(chrome, blockBrowsers: true, blockStore: true));
+    }
+
+    [Fact]
+    public void Closes_a_chrome_that_was_started_without_its_filtering_and_leaves_an_ordinary_one()
+    {
+        var watchdog = new BrowserWatchdog(NullLogger<BrowserWatchdog>.Instance, () => true);
+        using var ordinary = StartFakeBrowser("chrome.exe");
+        using var unfiltered = StartFakeBrowser("chrome.exe", "--disable-extensions");
+        try
+        {
+            Assert.Contains("--disable-extensions", BrowserWatchdog.CommandLine(unfiltered), StringComparison.Ordinal);
+            var ours = new[] { ordinary.Id, unfiltered.Id };
+            watchdog.ScanAndTerminate(p => ours.Contains(p.Pid) && BrowserWatchdog.Decide(p, blockBrowsers: true, blockStore: true), NullLogger.Instance);
+            Assert.True(WaitForExit(unfiltered), "Chrome without its filtering should have been closed");
+            Assert.False(ordinary.WaitForExit(500), "an ordinary Chrome must keep running");
+        }
+        finally
+        {
+            KillAndWait(ordinary);
+            KillAndWait(unfiltered);
+        }
     }
 }

@@ -87,7 +87,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         ActivateCommand = new RelayCommand(ActivateAsync, () => !Busy && Code.Trim().Length >= 6);
         VerifyCommand = new RelayCommand(VerifyAsync, () => !Busy);
-        ReconnectCommand = new RelayCommand(ReconnectAsync, () => !Busy);
         ExportCommand = new RelayCommand(ExportAsync, () => !Busy);
         WhatsAppCommand = new RelayCommand(OpenSupportAsync);
         EmailCommand = new RelayCommand(OpenEmailAsync, () => EmailConfigured);
@@ -111,7 +110,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public RelayCommand ActivateCommand { get; }
     public RelayCommand VerifyCommand { get; }
-    public RelayCommand ReconnectCommand { get; }
     public RelayCommand ExportCommand { get; }
     public RelayCommand WhatsAppCommand { get; }
     public RelayCommand EmailCommand { get; }
@@ -183,14 +181,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>What the program is still downloading by itself (nothing for the user to do).</summary>
     public string SetupNote => _snapshot is not { } s ? string.Empty
         : s.InstallingChrome ? "מוריד ומתקין את Google Chrome. זה קורה לבד ולוקח כמה דקות."
-        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות (כ-150MB). השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום."
+        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות (כ-150MB). השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום. עד שזה מסתיים אתרים לא נפתחים."
         : string.Empty;
     public bool HasSetupNote => SetupNote.Length > 0;
     public Brush StateColor => _snapshot?.Overall switch
     {
         OverallState.Protected => Green,
         OverallState.ProtectedWithLimitations => Amber,
-        OverallState.Connecting or OverallState.Reconnecting => Blue,
+        OverallState.Connecting => Blue,
         OverallState.NotEnrolled or null => Gray,
         _ => Red,
     };
@@ -228,7 +226,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
             Changed();
             ActivateCommand.Raise();
             VerifyCommand.Raise();
-            ReconnectCommand.Raise();
             ExportCommand.Raise();
             CheckNowCommand.Raise();
             CancelRequestCommand.Raise();
@@ -301,7 +298,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (r.Ok)
             {
                 Code = string.Empty;
-                Message = "ההפעלה הצליחה. מתחבר לשרת הסינון ובודק את ההגנה…";
+                Message = "ההפעלה הצליחה. מכין את הסינון בכרום…";
                 Apply(ServiceClient.ParseSnapshot(r.Data));
             }
             else
@@ -411,31 +408,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 Apply(ServiceClient.ParseSnapshot(r.Data));
                 Message = _snapshot?.Overall == OverallState.Protected
-                    ? "הבדיקה הסתיימה: כל שכבות ההגנה תקינות, כולל מסלול סינון התמונות."
+                    ? "הבדיקה הסתיימה: כל שכבות ההגנה תקינות."
                     : "הבדיקה הסתיימה. ראו בפירוט למטה מה עוד לא תקין.";
             }
             else
             {
                 Message = r.Error == IpcProtocol.Errors.RateLimited ? "בדיקה כבר רצה לאחרונה. נסו שוב בעוד דקה." : "הבדיקה לא הושלמה.";
             }
-        }
-        catch (Exception e) when (e is ServiceUnavailableException or IOException or OperationCanceledException or InvalidDataException)
-        {
-            Message = Texts.ServiceDown;
-        }
-        finally
-        {
-            Busy = false;
-        }
-    }
-
-    private async Task ReconnectAsync()
-    {
-        Busy = true;
-        try
-        {
-            var r = await ServiceClient.SendAsync(IpcProtocol.Commands.Reconnect, null, TimeSpan.FromSeconds(90));
-            Message = r.Ok ? "מתחבר מחדש…" : "אפשר לנסות שוב בעוד דקה.";
         }
         catch (Exception e) when (e is ServiceUnavailableException or IOException or OperationCanceledException or InvalidDataException)
         {
@@ -471,7 +450,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (dialog.ShowDialog() == true)
             {
                 await File.WriteAllTextAsync(dialog.FileName, report, System.Text.Encoding.UTF8);
-                Message = "דוח האבחון נשמר. הוא לא כולל קוד הפעלה, מפתחות, הגדרות VPN או היסטוריית גלישה.";
+                Message = "דוח האבחון נשמר. הוא לא כולל קוד הפעלה, מפתחות או היסטוריית גלישה.";
             }
         }
         catch (Exception e) when (e is ServiceUnavailableException or IOException or OperationCanceledException or InvalidDataException
@@ -569,7 +548,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _snapshot = s;
         _gotSnapshot = true;
         Rows.Clear();
-        foreach (var layer in Layers.For(s.LightMode))
+        foreach (var layer in Layers.All)
         {
             if (!s.Checks.TryGetValue(layer, out var c))
             {
