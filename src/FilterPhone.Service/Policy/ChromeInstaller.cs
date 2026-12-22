@@ -42,11 +42,11 @@ internal static class ChromeInstaller
         {
             return ChromeInstallResult.NotConsented;
         }
-        SecureDirectory.EnsureAll();
         // Administrators only, so nobody can swap the file between the signature check and the installation.
         var msi = Path.Combine(Paths.Updates, "chrome-" + Guid.NewGuid().ToString("N") + ".msi");
         try
         {
+            SecureDirectory.EnsureAll();
             log.LogInformation("Google Chrome is not installed: downloading it from {Host}", Source.Host);
             await DownloadAsync(msi, ct).ConfigureAwait(false);
             if (!SignatureVerifier.IsTrusted(msi, Publisher, out var reason))

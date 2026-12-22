@@ -14,6 +14,20 @@ internal static class SecureDirectory
     private static readonly SecurityIdentifier Admins = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly SecurityIdentifier Users = new(WellKnownSidType.BuiltinUsersSid, null);
 
+    /// <summary>
+    /// Who owns our folders: SYSTEM when the service creates them. The installer's commands run as an elevated
+    /// administrator, whom Windows does not let hand a folder to SYSTEM (InvalidOperationException), so there it is
+    /// the Administrators group. Both are trusted by <see cref="EnsureRoot"/>; the service takes them back when it starts.
+    /// </summary>
+    private static SecurityIdentifier Owner
+    {
+        get
+        {
+            using var me = WindowsIdentity.GetCurrent();
+            return me.IsSystem ? System : Admins;
+        }
+    }
+
     public static void EnsureAll()
     {
         EnsureRoot(Paths.DataRoot);
@@ -40,7 +54,7 @@ internal static class SecureDirectory
                 // Planted by someone else: take it back and start clean.
                 var info = new DirectoryInfo(path);
                 var sec = new DirectorySecurity();
-                sec.SetOwner(System);
+                sec.SetOwner(Owner);
                 sec.SetAccessRuleProtection(true, false);
                 sec.AddAccessRule(Rule(System, FileSystemRights.FullControl));
                 sec.AddAccessRule(Rule(Admins, FileSystemRights.FullControl));
@@ -64,7 +78,7 @@ internal static class SecureDirectory
     public static void Ensure(string path, bool usersCanRead)
     {
         var sec = new DirectorySecurity();
-        sec.SetOwner(System);
+        sec.SetOwner(Owner);
         sec.SetAccessRuleProtection(true, false);
         sec.AddAccessRule(Rule(System, FileSystemRights.FullControl));
         sec.AddAccessRule(Rule(Admins, FileSystemRights.FullControl));

@@ -19,7 +19,7 @@ public sealed class DesktopExtrasTests : IDisposable
     private readonly PolicyValue _copilot = MachinePolicies.DesktopExtras["block_copilot"][0];
 
     // The enforcer persists state to ProgramData\FilterPhone; a plain directory is enough for the test
-    // (SecureDirectory.EnsureAll sets ownership, which the CI account cannot do).
+    // (SecureDirectory.EnsureAll would also reset the ACLs of the real folders).
     public DesktopExtrasTests() => Directory.CreateDirectory(Paths.DataRoot);
 
     public void Dispose()

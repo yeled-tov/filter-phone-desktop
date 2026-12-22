@@ -262,7 +262,11 @@ jobs:
           $p = Start-Process installer\output\FilterPhone-Desktop-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "Setup failed ($($p.ExitCode))." }
           $chrome = Find-Chrome
-          if (-not $chrome) { Get-Content $log -Tail 60; throw "The installer did not install Google Chrome." }
+          if (-not $chrome) {
+            Select-String -Path $log -Pattern 'install-chrome' -Context 0, 1 | Out-String | Write-Host
+            & "$env:ProgramFiles\FilterPhone Desktop\FilterPhone.Service.exe" --install-chrome      # again, to show why
+            throw "The installer did not install Google Chrome."
+          }
           Write-Host "Chrome installed by our installer: $((Get-Item $chrome).VersionInfo.ProductVersion)"
           if (-not (Test-Path "$env:ProgramFiles\WireGuard\wireguard.exe")) { throw "WireGuard is missing." }
           (Get-Service FilterPhoneService).WaitForStatus('Running', '00:00:30')
