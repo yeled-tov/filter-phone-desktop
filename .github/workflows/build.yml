@@ -305,8 +305,13 @@ jobs:
           if (Test-Path "$dir\FilterPhone.Service.exe") { throw "Program files were left behind." }
           $left = @(Get-GooglePolicies | Where-Object { $_ -notin $before })
           if ($left) { $left | ForEach-Object { Write-Host "  left: $_" }; throw "Chrome policies were left behind after uninstall." }
-          if (Test-Path 'HKLM:\SOFTWARE\FilterPhone Desktop') { throw "Left behind after uninstall: HKLM\SOFTWARE\FilterPhone Desktop" }
-          Write-Host "Uninstall left no service, files or Chrome policies."
+          foreach ($i in 1..60) { if (-not (Test-Path 'HKLM:\SOFTWARE\FilterPhone Desktop')) { break }; Start-Sleep 1 }      # our last step
+          foreach ($path in 'HKLM:\SOFTWARE\FilterPhone Desktop', "$env:ProgramData\FilterPhone", $dir, "$env:ProgramFiles\WireGuard\wireguard.exe",
+                           "$env:PUBLIC\Desktop\FilterPhone למחשב.lnk", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\FilterPhone Desktop") {
+            if (Test-Path $path) { Get-ChildItem $path -Recurse -ErrorAction SilentlyContinue | Out-String | Write-Host; throw "Left behind after uninstall: $path" }
+          }
+          if (Get-Service 'WireGuard*' -ErrorAction SilentlyContinue) { throw "A WireGuard service was left behind." }
+          Write-Host "Uninstall left nothing of ours: no service, program, WireGuard, data folder, shortcuts or Chrome policies."
 
       - name: Sign the installer
         if: ${{ env.CODE_SIGN_PFX_BASE64 != '' }}

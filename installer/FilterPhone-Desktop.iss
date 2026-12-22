@@ -237,6 +237,49 @@ begin
   RegWriteStringValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstallDir', ExpandConstant('{app}'));
 end;
 
+// Remembers whether WireGuard came with us (1) or was already on the PC (0), so that removing FilterPhone takes away
+// only what it brought. Written once; an upgrade from a version that did not record it leaves it unset.
+procedure RememberWireGuard();
+begin
+  if RegValueExists(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstalledWireGuard') then
+    exit;
+  if not FileExists(ExpandConstant('{commonpf64}\WireGuard\wireguard.exe')) then
+    RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstalledWireGuard', 1)
+  else if not RegValueExists(HKLM, 'SOFTWARE\FilterPhone Desktop', 'Version') then
+    RegWriteDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstalledWireGuard', 0);
+end;
+
+// The user added a tunnel of their own to WireGuard (ours is never stored there).
+function WireGuardHasOtherTunnels(): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := FindFirst(ExpandConstant('{commonpf64}\WireGuard\Data\Configurations\*.conf*'), FindRec);
+  if Result then
+    FindClose(FindRec);
+end;
+
+procedure RemoveWireGuard();
+var
+  Root, Name, Publisher: String;
+  Keys: TArrayOfString;
+  Ours: Cardinal;
+  I, ResultCode: Integer;
+begin
+  if RegQueryDWordValue(HKLM, 'SOFTWARE\FilterPhone Desktop', 'InstalledWireGuard', Ours) and (Ours = 0) then
+    exit;
+  if WireGuardHasOtherTunnels() then
+    exit;
+  Root := 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall';
+  if not RegGetSubkeyNames(HKLM, Root, Keys) then
+    exit;
+  for I := 0 to GetArrayLength(Keys) - 1 do
+    if (Pos('{', Keys[I]) = 1)
+      and RegQueryStringValue(HKLM, Root + '\' + Keys[I], 'DisplayName', Name) and (Name = 'WireGuard')
+      and RegQueryStringValue(HKLM, Root + '\' + Keys[I], 'Publisher', Publisher) and (Pos('WireGuard', Publisher) = 1) then
+      Exec(ExpandConstant('{sys}\msiexec.exe'), '/x ' + Keys[I] + ' /qn /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
@@ -247,6 +290,7 @@ begin
     // This makes the automatic silent upgrade work without a reboot. The [Run] section starts it again.
     Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Sleep(1500);
+    RememberWireGuard();      // before WriteConsent, which records our own version
     WriteConsent();
     if (not EditionOk) and (not WizardSilent()) then      // the silent automatic upgrade must never wait for a click
       MsgBox('זוהתה מהדורת Windows Home. הסינון ברשת (VPN, חסימת גלישה, סינון תמונות) יפעל במלואו. ' +
@@ -259,5 +303,11 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
+  begin
+    // The service and its tunnel are gone by now ([UninstallRun]). Nothing of ours stays on the PC: the WireGuard
+    // component we brought, our data folder (logs, downloaded updates) and our registry key.
+    RemoveWireGuard();
+    DelTree(ExpandConstant('{commonappdata}\FilterPhone'), True, True, True);
     RegDeleteKeyIncludingSubkeys(HKLM, 'SOFTWARE\FilterPhone Desktop');
+  end;
 end;
