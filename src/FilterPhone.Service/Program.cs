@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging;
 //   --status | --verify | --diagnostics | --enroll   talk to the running service (see Ipc/CliClient.cs)
 //   --removal-status | --authorize-removal CODE      the uninstaller's removal-code check (see Ipc/RemovalCli.cs)
 //   --install-chrome      download and install Google Chrome if the PC has none (see Policy/ChromeInstaller.cs)
+//   --restart-chrome [T]  close and reopen the open Google Chrome (in the user's session; see Policy/ChromeRestart.cs)
 //   --version
 if (args.Length == 1 && args[0] == "--version")
 {
@@ -53,6 +54,20 @@ if (args.Length == 1 && args[0] == "--install-chrome")
     var result = await ChromeInstaller.EnsureAsync(loggers.CreateLogger("ChromeInstaller"), CancellationToken.None).ConfigureAwait(false);
     Console.WriteLine("Google Chrome: " + result);
     return ChromeInstaller.Ok(result) ? 0 : 1;      // a failure is not fatal: the service tries again
+}
+if (args.Length is 1 or 2 && args[0] == ChromeRestart.Command)
+{
+    var changed = args.Length == 2 && long.TryParse(args[1], out var ticks) && ticks > 0 && ticks <= DateTime.MaxValue.Ticks
+        ? new DateTimeOffset(ticks, TimeSpan.Zero)
+        : DateTimeOffset.UtcNow;
+    using var self = System.Diagnostics.Process.GetCurrentProcess();
+    if (self.SessionId != 0)
+    {
+        return ChromeRestart.InThisSession(changed) ? 0 : 1;
+    }
+    using var loggers = LoggerFactory.Create(b => b.AddSimpleConsole());
+    ChromeRestart.InUserSessions(changed, tellFirst: false, loggers.CreateLogger("ChromeRestart"));
+    return 0;
 }
 if (args.Length == 1 && args[0] == "--removal-status")
 {

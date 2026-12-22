@@ -131,6 +131,24 @@ public class ChromeFilteringTests
     public void Chrome_started_without_its_filtering_is_recognised(string? commandLine, bool filteringOff) =>
         Assert.Equal(filteringOff, ChromeCommandLine.TurnsFilteringOff(commandLine));
 
+    [Theory]
+    [InlineData(@"""C:\Program Files\Google\Chrome\Application\chrome.exe""", true)]
+    [InlineData(@"""C:\x\chrome.exe"" --no-startup-window /prefetch:5", true)]
+    [InlineData(@"""C:\x\chrome.exe"" --type=renderer --lang=he", false)]
+    [InlineData(@"""C:\x\chrome.exe"" --headless=new --remote-debugging-port=0", false)]     // another program's hidden Chrome
+    [InlineData(@"""C:\x\chrome.exe"" https://a.example/?x=--headless-guide", true)]
+    public void Only_a_browser_on_the_screen_is_restarted(string commandLine, bool windowed) =>
+        Assert.Equal(windowed, ChromeCommandLine.IsWindowed(commandLine));
+
+    [Theory]
+    [InlineData(@"""C:\Program Files\Google\Chrome\Application\chrome.exe"" --profile-directory=Default https://a.example", null)]
+    [InlineData(@"chrome.exe --user-data-dir=C:\data --no-first-run", @"C:\data")]
+    [InlineData(@"chrome.exe --user-data-dir=""C:\my data"" https://a.example", @"C:\my data")]
+    [InlineData(@"chrome.exe ""--user-data-dir=C:\my data"" https://a.example", @"C:\my data")]
+    public void A_restarted_chrome_opens_with_its_tabs_on_the_same_data_folder(string commandLine, string? folder) =>
+        Assert.Equal(folder is null ? ["--restore-last-session"] : ["--restore-last-session", "--user-data-dir=" + folder],
+            ChromeCommandLine.ToReopen(commandLine));
+
     [Fact]
     public async Task Heartbeat_reports_the_layers_and_reads_the_dns_address()
     {

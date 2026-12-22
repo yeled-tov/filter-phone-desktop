@@ -57,7 +57,7 @@ internal static class Cleanup
                 }
             }
         });
-        ChromePolicyRefresh.Notify(log);        // an open Chrome lets go of its settings now
+        ChromePolicyRefresh.Notify(log);        // where Windows passes it on, an open Chrome lets go of its settings now
         log.LogInformation("Cleanup finished with {Failures} failed step(s)", failures);
         return failures == 0 ? 0 : 1;
     }

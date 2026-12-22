@@ -75,6 +75,7 @@ internal sealed class ProtectionEngine(
     private bool _stoodDown;                    // everything was already taken down for this pause
     private bool _synced;                       // the server answered since the service started
     private bool _oldVpnRemoved;                // nothing is left of a version that filtered through a VPN
+    private Task _chromeRestart = Task.CompletedTask;       // an open Chrome is being restarted with the new settings
     private Task<ChromeInstallResult>? _chromeInstall;      // Google Chrome is being downloaded and installed
     private (Catalog Catalog, DateTimeOffset At)? _catalog;
 
@@ -189,35 +190,60 @@ internal sealed class ProtectionEngine(
     {
         var template = Choices.DnsTemplate;
         var changed = false;
+        var started = false;        // filtering starts now: a Chrome that is open does not have it yet
+        var released = false;       // the picture filter is in: a Chrome that is open still holds browsing
         try
         {
             var ready = template is not null && Is(Layers.ChromeExtension, CheckState.Ok);
             if (!ready)
             {
-                changed |= BrowsingHold.Set(hold: true, log);           // first, so nothing opens before the rest is in place
+                started = BrowsingHold.Set(hold: true, log);            // first, so nothing opens before the rest is in place
             }
             changed |= FilterExtensionEnforcer.Apply(_state, paused: false, log);
             if (template is not null && SecureDnsEnforcer.Apply(_state, template))
             {
                 changed = true;
+                started |= ready && !BrowsingHold.Active;
                 log.LogInformation("Chrome's filtering settings were (re)applied");
             }
             if (ready)
             {
                 changed |= AdBlockEnforcer.Apply(_state, log);
-                changed |= BrowsingHold.Set(hold: false, log);
+                released = BrowsingHold.Set(hold: false, log);
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             log.LogWarning(e, "Chrome settings could not be applied; retrying next tick");
         }
-        if (changed)
+        if (started || released)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (!ChromePolicyRefresh.Notify(log, wait: TimeSpan.FromSeconds(5)))
+            {
+                // One after the other, and not on this loop: the user gets a minute before the first one.
+                _chromeRestart = _chromeRestart.ContinueWith(_ => RestartChrome(now, tellFirst: started), CancellationToken.None,
+                    TaskContinuationOptions.None, TaskScheduler.Default);
+            }
+        }
+        else if (changed)
         {
             ChromePolicyRefresh.Notify(log);
         }
         var applied = SecureDnsEnforcer.Applied(template);
         Set(Layers.ChromePolicy, applied ? CheckState.Ok : CheckState.Pending, applied ? "applied" : "not_applied");
+    }
+
+    private void RestartChrome(DateTimeOffset changed, bool tellFirst)
+    {
+        try
+        {
+            ChromeRestart.InUserSessions(changed, tellFirst, log);
+        }
+        catch (Exception e)
+        {
+            log.LogWarning(e, "Chrome could not be restarted; it follows the new settings within 15 minutes");
+        }
     }
 
     /// <summary>

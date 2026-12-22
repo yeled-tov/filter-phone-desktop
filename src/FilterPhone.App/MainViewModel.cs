@@ -181,7 +181,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>What the program is still downloading by itself (nothing for the user to do).</summary>
     public string SetupNote => _snapshot is not { } s ? string.Empty
         : s.InstallingChrome ? "מוריד ומתקין את Google Chrome. זה קורה לבד ולוקח כמה דקות."
-        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות (כ-150MB). השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום."
+        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות (כ-150MB). השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום. בסיום הוא ייסגר וייפתח מחדש לבד."
         : string.Empty;
     public bool HasSetupNote => SetupNote.Length > 0;
     public Brush StateColor => _snapshot?.Overall switch

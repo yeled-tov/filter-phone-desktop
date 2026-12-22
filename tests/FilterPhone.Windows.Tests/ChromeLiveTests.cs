@@ -14,9 +14,9 @@ namespace FilterPhone.Windows.Tests;
 
 /// <summary>
 /// The whole promise in the real Google Chrome of this PC, through the code the service runs: no site opens before the
-/// picture filter is installed; Chrome installs both extensions from the store by itself; browsing then opens within
-/// seconds in a Chrome that is already running; the extensions cannot be turned off or removed; and names of sites are
-/// asked only through our DNS address. A new, empty Chrome profile is used and everything is put back afterwards.
+/// picture filter is installed; Chrome installs both extensions from the store by itself; browsing then opens after the
+/// orderly restart the service gives an open Chrome; the extensions cannot be turned off or removed; and names of sites
+/// are asked only through our DNS address. A new, empty Chrome profile is used and everything is put back afterwards.
 /// </summary>
 [Collection("wfp")]
 public sealed class ChromeLiveTests : IDisposable
@@ -90,22 +90,44 @@ public sealed class ChromeLiveTests : IDisposable
         await Until("Chrome installed the ad blocker", 60, () => Installed(AdBlockEnforcer.ExtensionId), "installed");
         Assert.Equal(Held, await OpenAsync(port, "https://example.com/"));
 
-        // Chrome alone would notice only at its next policy check, up to 15 minutes later.
+        // An open Chrome alone would notice only at its next policy check, up to 15 minutes later.
         BrowsingHold.Set(hold: false, Log);
-        ChromePolicyRefresh.Notify(Log);
-        await Until("browsing opened in the running Chrome", 40, () => OpenAsync(port, "https://example.com/"), Opened);
+        port = await FollowAsync(port);
+        await Until("browsing opened", 40, () => OpenAsync(port, "https://example.com/"), Opened);
 
         foreach (var id in new[] { ProductConfig.FilterExtensionId, AdBlockEnforcer.ExtensionId })
         {
-            var info = await EvaluateAsync(port, "chrome://extensions/",
-                $"chrome.developerPrivate.getExtensionsInfo().then(l => l.filter(e => e.id === '{id}').map(e => e.state + ' ' + e.userMayModify + ' ' + e.mustRemainInstalled).join())");
-            Assert.Equal("ENABLED false true", info);
+            await Until("the extension runs and cannot be turned off or removed: " + id, 60, () => EvaluateAsync(port, "chrome://extensions/",
+                $"chrome.developerPrivate.getExtensionsInfo().then(l => l.filter(e => e.id === '{id}').map(e => e.state + ' ' + e.userMayModify + ' ' + e.mustRemainInstalled).join())"), "ENABLED false true");
         }
 
         // An address nobody answers on stands in for our DNS server: Chrome must not fall back to the PC's own DNS.
         SecureDnsEnforcer.Apply(_state, "https://127.0.0.1:9/dns-query/1-aaaaaaaaaaaaaaaaaaaaaaaaaa");
-        ChromePolicyRefresh.Notify(Log);
+        port = await FollowAsync(port);
         await Until("Chrome asks only our DNS address", 40, () => OpenAsync(port, "https://www.iana.org/"), NoSuchName);
+    }
+
+    /// <summary>What the service does after a change: Windows announces it, or the open Chrome is closed and opened again.</summary>
+    private async Task<int> FollowAsync(int port)
+    {
+        var changed = DateTimeOffset.UtcNow;
+        if (ChromePolicyRefresh.Notify(Log, TimeSpan.FromSeconds(5)))
+        {
+            Console.WriteLine("Windows announced the change");
+            return port;
+        }
+        var open = ChromeRestart.StartedBefore(changed).Where(c => c.Pid == _chrome!.Id).ToList();
+        Assert.Contains(_profile, Assert.Single(open).CommandLine, StringComparison.OrdinalIgnoreCase);
+        var clock = Stopwatch.StartNew();
+        Assert.True(ChromeRestart.Close(open), "Chrome did not close");
+        Assert.True(_chrome!.HasExited);
+        Console.WriteLine($"Chrome closed in an orderly way: {clock.Elapsed.TotalSeconds:0.0} s");
+        using (var preferences = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(_profile, "Default", "Preferences"))))
+        {
+            Assert.NotEqual("Crashed", preferences.RootElement.GetProperty("profile").GetProperty("exit_type").GetString());
+        }
+        _chrome.Dispose();
+        return await StartChromeAsync("--restore-last-session");
     }
 
     private Task<string> Installed(string extensionId)
@@ -115,8 +137,10 @@ public sealed class ChromeLiveTests : IDisposable
         return Task.FromResult(installed ? "installed" : "not installed");
     }
 
-    private async Task<int> StartChromeAsync()
+    private async Task<int> StartChromeAsync(string page = "about:blank")
     {
+        var file = Path.Combine(_profile, "DevToolsActivePort");
+        File.Delete(file);
         var chrome = ChromeOnlyEnforcer.FindChrome();
         Assert.True(chrome is not null, "Google Chrome is needed for this test");
         _chrome = Process.Start(new ProcessStartInfo(chrome!)
@@ -124,11 +148,10 @@ public sealed class ChromeLiveTests : IDisposable
             ArgumentList =
             {
                 "--user-data-dir=" + _profile, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
-                "--do-not-de-elevate", "about:blank",
+                "--do-not-de-elevate", page,
             },
             UseShellExecute = false,
         });
-        var file = Path.Combine(_profile, "DevToolsActivePort");
         await Until("Chrome started", 40, () => Task.FromResult(File.Exists(file) ? "started" : "no debugging port"), "started");
         await Task.Delay(500);
         return int.Parse((await File.ReadAllLinesAsync(file))[0], CultureInfo.InvariantCulture);

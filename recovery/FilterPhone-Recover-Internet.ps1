@@ -63,7 +63,7 @@ if ((Get-ItemProperty $product -ErrorAction SilentlyContinue).BrowsingHeld -eq 1
     }
     Remove-ItemProperty $product 'BrowsingHeld'
     gpupdate /target:computer /force | Out-Null
-    Write-Host "הגלישה ב-Chrome שוחררה." -ForegroundColor Green
+    Write-Host "הגלישה ב-Chrome שוחררה. אם Chrome פתוח — סגרו ופתחו אותו מחדש." -ForegroundColor Green
 }
 
 Add-Type -TypeDefinition $src -Language CSharp | Out-Null

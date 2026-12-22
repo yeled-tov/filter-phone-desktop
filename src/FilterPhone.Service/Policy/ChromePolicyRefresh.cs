@@ -6,17 +6,33 @@ namespace FilterPhone.Service.Policy;
 
 /// <summary>
 /// Chrome reads its machine policies when it starts, every 15 minutes, and when Windows announces that Group Policy was
-/// refreshed. After changing one we ask Windows for that refresh, so an open Chrome follows within seconds.
+/// applied. After changing one we ask Windows for a refresh. Windows announces it only on a PC that has a Group Policy
+/// of its own (a business PC, or one with application control); on others an open Chrome follows only after it is
+/// started again (<see cref="ChromeRestart"/>) or at its next 15 minutes.
 /// </summary>
 internal static class ChromePolicyRefresh
 {
-    public static void Notify(ILogger log)
+    /// <summary>Asks for the refresh. True when Windows announced it within <paramref name="wait"/>: an open Chrome follows now.</summary>
+    public static bool Notify(ILogger log, TimeSpan wait = default)
     {
         ArgumentNullException.ThrowIfNull(log);
-        if (!Win32.RefreshPolicyEx(machine: true, Win32.RP_FORCE))
+        using var applied = new ManualResetEvent(false);
+        var listening = wait > TimeSpan.Zero && Win32.RegisterGPNotification(applied.SafeWaitHandle, machine: true);
+        try
         {
-            log.LogWarning("Windows did not refresh the policies (error {Code}); Chrome follows within 15 minutes",
-                Marshal.GetLastPInvokeError());
+            if (!Win32.RefreshPolicyEx(machine: true, Win32.RP_FORCE))
+            {
+                log.LogWarning("Windows did not refresh the policies (error {Code})", Marshal.GetLastPInvokeError());
+                return false;
+            }
+            return listening && applied.WaitOne(wait);
+        }
+        finally
+        {
+            if (listening)
+            {
+                Win32.UnregisterGPNotification(applied.SafeWaitHandle);
+            }
         }
     }
 }

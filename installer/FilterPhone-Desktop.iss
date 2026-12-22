@@ -300,6 +300,14 @@ begin
   end;
 end;
 
+function ChromeIsOpen(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{cmd}'), '/C tasklist /NH /FI "IMAGENAME eq chrome.exe" | find /I "chrome.exe" >nul', '',
+                 SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
@@ -310,5 +318,9 @@ begin
       RemoveWireGuard();
     DelTree(ExpandConstant('{commonappdata}\FilterPhone'), True, True, True);
     RegDeleteKeyIncludingSubkeys(HKLM, '{#ProductKey}');
+    // An open Chrome keeps the settings it read when it started.
+    if (not UninstallSilent()) and ChromeIsOpen() then
+      MsgBox('הכול הוסר. כרום פתוח עכשיו, ועד שהוא נפתח מחדש הוא עדיין מציג את ההגדרות והתוספים של FilterPhone. ' +
+             'סגרו את כל החלונות של כרום ופתחו אותו שוב.', mbInformation, MB_OK);
   end;
 end;

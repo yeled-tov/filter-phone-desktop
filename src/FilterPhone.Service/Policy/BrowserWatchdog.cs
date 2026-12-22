@@ -175,7 +175,8 @@ internal sealed class BrowserWatchdog(ILogger<BrowserWatchdog> log, Func<bool> e
         return new ProcessSnapshot(proc.Id, path, product, company, fileName, IsChrome(fileName) ? CommandLine(proc) : null);
     }
 
-    private static unsafe string? ImagePath(Process proc)
+    /// <summary>The full path of the running program; null when it cannot be read.</summary>
+    internal static unsafe string? ImagePath(Process proc)
     {
         var h = Win32.OpenProcess(Win32.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)proc.Id);
         if (h == IntPtr.Zero)

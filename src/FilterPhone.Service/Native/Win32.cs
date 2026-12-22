@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace FilterPhone.Service.Native;
 
@@ -57,6 +58,15 @@ internal struct PROCESS_INFORMATION
     public uint dwThreadId;
 }
 
+/// <summary>A process as the Restart Manager knows it: its number and when it started (a FILETIME).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal readonly struct RM_UNIQUE_PROCESS(int pid, long started)
+{
+    public readonly uint dwProcessId = (uint)pid;
+    public readonly uint dwLowDateTime = (uint)started;
+    public readonly uint dwHighDateTime = (uint)(started >> 32);
+}
+
 internal static unsafe partial class Win32
 {
     public const uint CRYPTPROTECT_UI_FORBIDDEN = 0x1;
@@ -104,6 +114,50 @@ internal static unsafe partial class Win32
     [LibraryImport("userenv.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool RefreshPolicyEx([MarshalAs(UnmanagedType.Bool)] bool machine, uint options);
+
+    [LibraryImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool RegisterGPNotification(SafeWaitHandle applied, [MarshalAs(UnmanagedType.Bool)] bool machine);
+
+    [LibraryImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UnregisterGPNotification(SafeWaitHandle applied);
+
+    [LibraryImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CreateEnvironmentBlock(out IntPtr environment, IntPtr token, [MarshalAs(UnmanagedType.Bool)] bool inherit);
+
+    [LibraryImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool DestroyEnvironmentBlock(IntPtr environment);
+
+    public const uint MB_ICONINFORMATION = 0x40;
+    public const uint MB_SETFOREGROUND = 0x10000;
+    public const uint MB_TOPMOST = 0x40000;
+    public const uint MB_RIGHT = 0x80000;
+    public const uint MB_RTLREADING = 0x100000;
+    public const uint IDTIMEOUT = 32000;
+
+    [LibraryImport("wtsapi32.dll", EntryPoint = "WTSSendMessageW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool WTSSendMessage(IntPtr server, uint sessionId, string title, uint titleBytes, string message,
+        uint messageBytes, uint style, uint timeoutSeconds, out uint response, [MarshalAs(UnmanagedType.Bool)] bool wait);
+
+    public const int CCH_RM_SESSION_KEY = 32;
+    public const uint RmForceShutdown = 1;
+
+    [LibraryImport("rstrtmgr.dll")]
+    internal static partial int RmStartSession(out uint session, uint flags, char* sessionKey);
+
+    [LibraryImport("rstrtmgr.dll")]
+    internal static partial int RmRegisterResources(uint session, uint fileCount, IntPtr files, uint processCount,
+        RM_UNIQUE_PROCESS* processes, uint serviceCount, IntPtr services);
+
+    [LibraryImport("rstrtmgr.dll")]
+    internal static partial int RmShutdown(uint session, uint flags, IntPtr progress);
+
+    [LibraryImport("rstrtmgr.dll")]
+    internal static partial int RmEndSession(uint session);
 
     public const int ProcessCommandLineInformation = 60;
 

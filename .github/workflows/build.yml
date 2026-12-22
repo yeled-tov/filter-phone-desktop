@@ -291,6 +291,31 @@ jobs:
           (Get-Service FilterPhoneService).WaitForStatus('Running', '00:00:30')
           Write-Host "FilterPhone service: $((Get-Service FilterPhoneService).Status)"
 
+          # An open Chrome is restarted the way the service does it: from its own account (LocalSystem), as the signed-in
+          # user in the user's session, on the same data folder.
+          $dir = "$env:ProgramFiles\FilterPhone Desktop"
+          $data = "$env:RUNNER_TEMP\chrome data"
+          $out = "$env:RUNNER_TEMP\restart.txt"
+          $open = Start-Process $chrome -PassThru -ArgumentList "`"--user-data-dir=$data`"", '--no-first-run', '--no-default-browser-check', '--do-not-de-elevate', 'about:blank'
+          Start-Sleep 6
+          if ($open.HasExited) { throw "Chrome did not stay open, so the restart check would prove nothing." }
+          $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/c `"`"$dir\FilterPhone.Service.exe`" --restart-chrome > `"$out`" 2>&1`""
+          Register-ScheduledTask -TaskName FPRestartCheck -Action $action -User SYSTEM -RunLevel Highest -Force | Out-Null
+          Start-ScheduledTask FPRestartCheck
+          foreach ($i in 1..60) {
+            $again = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--restore-last-session*' -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1
+            if ($open.HasExited -and $again) { break }
+            Start-Sleep 1
+          }
+          Get-Content $out -ErrorAction SilentlyContinue | Out-Host
+          Unregister-ScheduledTask FPRestartCheck -Confirm:$false
+          if (-not $open.HasExited) { throw "The open Chrome was not closed." }
+          if (-not $again) { throw "Chrome was not opened again." }
+          $owner = (Invoke-CimMethod $again -MethodName GetOwner).User
+          if ($owner -ne $env:USERNAME -or $again.SessionId -ne (Get-Process -Id $PID).SessionId -or $again.CommandLine -notlike "*$data*") { throw "Chrome was opened again as $owner in session $($again.SessionId): $($again.CommandLine)" }
+          Write-Host "An open Chrome was restarted by the service's account, as $owner in session $($again.SessionId)."
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+
           # What the service writes for Chrome on an activated PC, with no saved state (the hardest case: the state
           # file was lost). The uninstaller must recognise all of it as ours.
           $id = 'bdelejpiohldkkkffacgmkiocgfocnen'
@@ -308,7 +333,6 @@ jobs:
           }
           Set-ItemProperty $chromeKey 'ProxyMode' 'direct'
 
-          $dir = "$env:ProgramFiles\FilterPhone Desktop"
           # The uninstaller continues in a copy of itself: wait for the service to be gone, not for the process.
           Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           foreach ($i in 1..60) { if (-not (Get-Service FilterPhoneService -ErrorAction SilentlyContinue) -and -not (Test-Path "$dir\FilterPhone.Service.exe")) { break }; Start-Sleep 1 }
