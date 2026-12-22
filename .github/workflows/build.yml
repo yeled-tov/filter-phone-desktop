@@ -258,6 +258,18 @@ jobs:
           }
           if (Find-Chrome) { throw "Chrome could not be removed from the runner, so this check would prove nothing." }
 
+          # Every Google policy key and value, to compare before and after (the runner image has some of its own).
+          function Get-GooglePolicies {
+            $root = 'HKLM:\SOFTWARE\Policies\Google'
+            if (-not (Test-Path $root)) { return }
+            foreach ($k in @(Get-Item $root) + @(Get-ChildItem $root -Recurse)) {
+              $k.Name
+              foreach ($n in $k.GetValueNames()) { "$($k.Name) | $n = $($k.GetValue($n))" }
+            }
+          }
+          $before = @(Get-GooglePolicies)
+          Write-Host "Google policies before the installation:"; $before | ForEach-Object { Write-Host "  $_" }
+
           $log = "$env:RUNNER_TEMP\fp-setup.log"
           $p = Start-Process installer\output\FilterPhone-Desktop-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "Setup failed ($($p.ExitCode))." }
@@ -272,15 +284,28 @@ jobs:
           (Get-Service FilterPhoneService).WaitForStatus('Running', '00:00:30')
           Write-Host "FilterPhone service: $((Get-Service FilterPhoneService).Status)"
 
+          # What the light mode writes for Chrome on an activated PC, with no saved state (the hardest case: the state
+          # file was lost). The uninstaller must recognise all of it as ours.
+          $id = 'bdelejpiohldkkkffacgmkiocgfocnen'
+          $chromeKey = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+          New-Item -Force "$chromeKey\ExtensionInstallForcelist", "$chromeKey\3rdparty\extensions\$id\policy" | Out-Null
+          Set-ItemProperty "$chromeKey\ExtensionInstallForcelist" '1' "$id;https://clients2.google.com/service/update2/crx"
+          Set-ItemProperty "$chromeKey\3rdparty\extensions\$id\policy" 'paused' 0 -Type DWord
+          Set-ItemProperty $chromeKey 'DnsOverHttpsMode' 'secure'
+          Set-ItemProperty $chromeKey 'DnsOverHttpsTemplates' 'https://api.filterphone.com/dns-query/1-aaaaaaaaaaaaaaaaaaaaaaaaaa'
+          foreach ($v in @{ BuiltInDnsClientEnabled = 1; IncognitoModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddPersonEnabled = 0 }.GetEnumerator()) {
+            Set-ItemProperty $chromeKey $v.Key $v.Value -Type DWord
+          }
+
           $dir = "$env:ProgramFiles\FilterPhone Desktop"
           # The uninstaller continues in a copy of itself: wait for the service to be gone, not for the process.
           Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           foreach ($i in 1..60) { if (-not (Get-Service FilterPhoneService -ErrorAction SilentlyContinue) -and -not (Test-Path "$dir\FilterPhone.Service.exe")) { break }; Start-Sleep 1 }
           if (Get-Service FilterPhoneService -ErrorAction SilentlyContinue) { throw "The service is still installed." }
           if (Test-Path "$dir\FilterPhone.Service.exe") { throw "Program files were left behind." }
-          foreach ($key in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\FilterPhone Desktop') {
-            if (Test-Path $key) { Get-ChildItem $key -Recurse | Out-String | Write-Host; throw "Left behind after uninstall: $key" }
-          }
+          $left = @(Get-GooglePolicies | Where-Object { $_ -notin $before })
+          if ($left) { $left | ForEach-Object { Write-Host "  left: $_" }; throw "Chrome policies were left behind after uninstall." }
+          if (Test-Path 'HKLM:\SOFTWARE\FilterPhone Desktop') { throw "Left behind after uninstall: HKLM\SOFTWARE\FilterPhone Desktop" }
           Write-Host "Uninstall left no service, files or Chrome policies."
 
       - name: Sign the installer
