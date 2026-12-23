@@ -206,6 +206,53 @@ test("a video plays at once, is covered while a woman is seen, and the sound goe
   }
 });
 
+test("a video file of another site, which the page itself may not read, is filtered too", { timeout: 120_000 }, async () => {
+  const site = await startSite(IDS, PAGES);
+  site.api.verdict = byList;
+  site.api.config = { rev: "1", level: 1 };
+  const browser = await startBrowser(site.policy);
+  try {
+    const p = await browser.page();
+    // A short film made here: 2 seconds a man, 3 seconds a woman, 3 seconds a man.
+    await p.goto(site.url("/video"));
+    const film = await p.evaluate(async () => {
+      const recorder = new MediaRecorder(document.getElementById("v").srcObject ?? await new Promise((r) => setTimeout(() => r(document.getElementById("v").srcObject), 1500)), { mimeType: "video/webm" });
+      const parts = [];
+      recorder.ondataavailable = (e) => parts.push(e.data);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      recorder.start(200);
+      for (const [scene, ms] of [["man", 2000], ["woman", 3000], ["man", 3000]]) {
+        window.scene = scene;
+        await wait(ms);
+      }
+      await new Promise((r) => { recorder.onstop = r; recorder.stop(); });
+      const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+      let text = "";
+      bytes.forEach((b) => { text += String.fromCharCode(b); });
+      return btoa(text);
+    });
+    site.files["/film.webm"] = ["video/webm", Buffer.from(film, "base64")];
+    site.pages["/film"] = html(`<video id="v" width="640" src="${site.url("/film.webm", "cdn.fp-e2e.com")}" muted autoplay></video>`);
+    await p.goto(site.url("/film"));
+    const seen = await p.evaluate(async () => {
+      const v = document.getElementById("v");
+      const list = [];
+      while (!v.ended && list.length < 400) {
+        list.push([v.currentTime, v.getAttribute("data-fp-state")]);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return list;
+    });
+    const at = (from, to) => [...new Set(seen.filter(([t]) => t >= from && t < to).map(([, s]) => s))];
+    assert.deepEqual(at(1.3, 1.9), ["clean"], JSON.stringify(seen));
+    assert.deepEqual(at(3.2, 4.9), ["blocked"], JSON.stringify(seen));
+    assert.deepEqual(at(6.8, 7.5), ["clean"], JSON.stringify(seen));
+  } finally {
+    await browser.close();
+    site.close();
+  }
+});
+
 test("levels and settings change on the open page: basic shows people, hide shows no pictures, pause shows all", { timeout: 120_000 }, async () => {
   const site = await startSite(IDS, PAGES);
   const at3 = () => ({ a: "pass" });

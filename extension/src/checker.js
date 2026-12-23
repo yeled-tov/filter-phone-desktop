@@ -88,8 +88,9 @@ function cropBatch(image, rects, size) {
   return new ort.Tensor("float32", batch, [rects.length, 3, size, size]);
 }
 
-async function decodeImage(blob) {
-  const bitmap = await createImageBitmap(blob);
+/** A file (Blob) or pixels (ImageData) as a bitmap of a reasonable size. */
+async function decodeImage(source) {
+  const bitmap = await createImageBitmap(source);
   const scale = MAX_DECODE / Math.max(bitmap.width, bitmap.height);
   if (scale >= 1) {
     return bitmap;
@@ -163,8 +164,8 @@ async function paint(image, faces) {
 
 // ------------------------------------------------------------------ one check
 
-async function checkPicture({ blob, level }) {
-  const image = await decodeImage(blob);
+async function checkPicture({ image: source, level }) {
+  const image = await decodeImage(source);
   try {
     if (Math.min(image.width, image.height) < SETTINGS.minSide) {
       return { v: "clean" }; // an icon
@@ -190,8 +191,8 @@ async function checkPicture({ blob, level }) {
 }
 
 /** A video frame, faces only: a woman's face the small model is sure about. */
-async function checkFrame({ blob }) {
-  const image = await createImageBitmap(blob);
+async function checkFrame({ image: source }) {
+  const image = await createImageBitmap(source);
   try {
     const faces = await facesOf(image);
     return { v: faces.some((f) => firstOpinion(f.p) === "woman") ? "blocked" : "clean" };
@@ -201,8 +202,8 @@ async function checkFrame({ blob }) {
 }
 
 /** A video frame, the whole-picture model only: nudity, and (below level 3) a woman it is sure about. */
-async function checkScene({ blob, level }) {
-  const image = await createImageBitmap(blob);
+async function checkScene({ image: source, level }) {
+  const image = await createImageBitmap(source);
   try {
     const { female, nsfw } = await scoresOf(image, true);
     const { thresholds } = await heads();

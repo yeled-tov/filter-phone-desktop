@@ -34,7 +34,9 @@ export async function photo(id) {
  * The web site and the stand-in server on one port. /img/<id>.jpg (any query) is a photo, other paths come from
  * pages[path]. The server's side is `api`: change its fields during a test; `api.asked` lists what it was asked.
  */
-export async function startSite(ids, pages) {
+export async function startSite(ids, given) {
+  const pages = { ...given };
+  const extra = {}; // path -> [content type, bytes]
   const files = Object.fromEntries(await Promise.all(ids.map(async (id) => [id, await photo(id)])));
   const api = {
     config: { rev: "1" },
@@ -87,6 +89,16 @@ export async function startSite(ids, pages) {
       api.sent++;
       res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "max-age=3600" });
       res.end(files[m[1]]);
+    } else if (extra[url.pathname]) {
+      const [type, bytes] = extra[url.pathname];
+      const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? "");
+      const from = range ? Number(range[1]) : 0;
+      const to = range?.[2] ? Number(range[2]) : bytes.length - 1;
+      res.writeHead(range ? 206 : 200, {
+        "content-type": type, "accept-ranges": "bytes", "content-length": to - from + 1,
+        ...(range ? { "content-range": `bytes ${from}-${to}/${bytes.length}` } : {}),
+      });
+      res.end(bytes.subarray(from, to + 1));
     } else if (pages[url.pathname]) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(pages[url.pathname]);
@@ -99,6 +111,8 @@ export async function startSite(ids, pages) {
   const { port } = server.address();
   return {
     api,
+    pages,
+    files: extra,
     policy: { server: `http://127.0.0.1:${port}`, token: "test-token" },
     url: (path, host = SITE) => `http://${host}:${port}${path}`,
     close: () => server.closeAllConnections() ?? server.close(),

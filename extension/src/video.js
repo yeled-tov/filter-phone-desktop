@@ -1,7 +1,8 @@
 // Videos. The sound always goes on; the picture is blurred (content.css) until its first frame was checked, and
 // while a woman is seen in it. About twice a second a small copy of the current frame is checked on this computer
-// (never sent anywhere): the faces at once, and now and then the whole picture. A player that does not let the
-// page read its frames (some embedded players) stays blurred, with its sound.
+// (never sent anywhere): the faces at once, and now and then the whole picture. When a site plays a video file of
+// another site, the page may not read its frames; the picture desk then follows the same file beside it. Only a
+// player that cannot be read at all stays blurred, with its sound.
 
 (() => {
   const fp = globalThis.__filterPhone;
@@ -41,16 +42,19 @@
     if (videos.has(v)) {
       return;
     }
-    const s = { busy: false, last: 0, deep: 0, clear: 0, seen: false, src: "", unreadable: false };
+    const s = { busy: false, last: 0, deep: 0, clear: 0, seen: false, src: "", file: false, failed: 0, unreadable: false, poster: "", onPoster: false };
     videos.set(v, s);
     const fresh = () => {
       const src = v.currentSrc || v.src;
       if (src !== s.src) { // another video in the same player: from the beginning
-        Object.assign(s, { src, clear: 0, seen: false, unreadable: false, deep: 0 });
+        Object.assign(s, { src, clear: 0, seen: false, file: false, unreadable: false, deep: 0 });
         if (checking()) {
-          show(v, "pending");
+          show(v, onPoster(v, s) ? "clean" : "pending");
         }
+      } else if (s.onPoster && !onPoster(v, s) && checking()) {
+        show(v, "pending"); // the still picture gives way to the video
       }
+      s.onPoster = onPoster(v, s);
       s.last = 0;
       soon();
     };
@@ -67,15 +71,27 @@
     soon();
   }
 
-  /** The still picture before a video starts. */
+  /** Is the (checked) still picture shown now, before the video starts? */
+  const onPoster = (v, s) => Boolean(s.poster) && s.poster === v.poster && v.paused && v.currentTime === 0;
+
   function poster(v) {
     const url = v.poster;
-    if (!url || !checking()) {
+    const s = videos.get(v);
+    if (!url || !checking() || s.poster === url) {
       return;
     }
     fp.check(url, (verdict) => {
-      if (v.poster === url && verdict !== "clean") {
+      if (v.poster !== url) {
+        return;
+      }
+      if (verdict !== "clean") {
         v.removeAttribute("poster");
+        return;
+      }
+      s.poster = url;
+      s.onPoster = onPoster(v, s);
+      if (s.onPoster && checking() && !s.seen) {
+        show(v, "clean");
       }
     });
   }
@@ -110,19 +126,25 @@
   }
 
   function look(v, s, now) {
-    let data;
-    try {
-      data = copy(v);
-    } catch {
-      s.unreadable = true; // another site's video without permission to read it
+    let frame = null;
+    if (!s.file) {
+      try {
+        frame = { data: copy(v) };
+      } catch {
+        s.file = true; // another site's video, without permission to read it here
+      }
+    }
+    if (!frame && !/^https?:/i.test(s.src)) {
+      s.unreadable = true;
       show(v, "unverified");
       return;
     }
+    frame ??= { url: s.src, time: v.currentTime, playing: !v.paused };
     s.last = now;
     const deep = s.deep === 0 || now - s.deep > DEEP_EVERY_MS;
     const { src } = s;
     let first = true;
-    const id = fp.frame(data, deep, (verdict) => {
+    const id = fp.frame(frame, deep, (verdict) => {
       if (first) {
         first = false;
         s.busy = false;
@@ -132,7 +154,15 @@
         s.deep = performance.now();
       }
       if (s.src === src && checking()) {
-        decide(v, s, verdict);
+        if (verdict === "fail" && s.file) {
+          s.unreadable = ++s.failed > 5;
+          if (v.getAttribute(STATE) !== "clean") {
+            show(v, "unverified");
+          }
+        } else {
+          s.failed = 0;
+          decide(v, s, verdict);
+        }
       }
       soon();
     });
@@ -164,7 +194,7 @@
       if (s.unreadable || document.hidden) {
         continue;
       }
-      if (v.readyState < 2 || Math.min(v.videoWidth, v.videoHeight) < MIN_SIDE) {
+      if (s.onPoster || v.readyState < 2 || Math.min(v.videoWidth, v.videoHeight) < MIN_SIDE) {
         continue; // "loadeddata" comes back here
       }
       if (s.busy || !onPage(v)) {
@@ -199,7 +229,8 @@
   });
   fp.onConfig(() => {
     for (const [v, s] of videos) {
-      Object.assign(s, { last: 0, deep: 0, clear: 0, seen: false, unreadable: false });
+      Object.assign(s, { last: 0, deep: 0, clear: 0, seen: false, unreadable: false, failed: 0, poster: "", onPoster: false });
+      poster(v);
       show(v, checking() || (!config.paused && config.video === "block") ? "pending" : "clean");
       if (!config.paused && config.video === "block") {
         stop({ target: v });

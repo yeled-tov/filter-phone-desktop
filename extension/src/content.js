@@ -136,14 +136,15 @@
     const hit = answers.get(url);
     return hit ? answer(hit.v, hit.src) : ask(url, true, answer);
   };
-  fp.frame = (data, deep, answer) => {
+  /** One video frame: { data } or, when this page may not read it, { url, time, playing } of the video file. */
+  fp.frame = (frame, deep, answer) => {
     if (!port) {
       connect();
       return 0;
     }
     const id = nextId++;
     frames.set(id, answer);
-    port.postMessage({ t: "frame", id, data, deep });
+    port.postMessage({ t: "frame", id, deep, ...frame });
     return id;
   };
   fp.endFrame = (id) => frames.delete(id);
@@ -193,7 +194,7 @@
         }
       }
     }
-  }, { rootMargin: "700px 200px 1400px" });
+  }, { rootMargin: "700px 200px 1400px", scrollMargin: "0px 600px" }); // also a little ahead in carousels
 
   const onScreen = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {

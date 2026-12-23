@@ -389,16 +389,16 @@ async function checkHere({ url, level }) {
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
   }
-  let blob = await response.blob();
+  let image = await response.blob();
   const read = performance.now();
   stats.loadMs += read - started;
-  if (blob.type.startsWith("image/svg")) {
-    if (!svgHasPhoto(await blob.text())) {
+  if (image.type.startsWith("image/svg")) {
+    if (!svgHasPhoto(await image.text())) {
       return { v: "clean" };
     }
-    blob = await rasterize(blob);
+    image = await rasterize(image);
   }
-  const result = await pictures.call({ kind: "picture", blob, level });
+  const result = await pictures.call({ kind: "picture", image, level });
   stats.checkMs += performance.now() - read;
   return result;
 }
@@ -410,10 +410,7 @@ async function rasterize(blob) {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const scale = Math.min(1, 1024 / Math.max(img.naturalWidth || 512, img.naturalHeight || 512));
-    const canvas = new OffscreenCanvas(Math.max(1, Math.round((img.naturalWidth || 512) * scale)), Math.max(1, Math.round((img.naturalHeight || 512) * scale)));
-    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    return await canvas.convertToBlob();
+    return pixels(img, img.naturalWidth || 512, img.naturalHeight || 512, 1024);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -478,18 +475,72 @@ const video = new Checker("video", 10_000);
 // check does not wait for them.
 setTimeout(() => pictures.worker ?? pictures.start(), 3000);
 
+const beside = []; // [{ port, url, video, used }]: video files followed beside the page (the latest last)
+
+/** The frame at [time] of a video file the page may not read (this document may: it has access to the sites). */
+async function frameOfFile(port, url, time, playing) {
+  let entry = beside.find((e) => e.port === port && e.url === url);
+  if (!entry) {
+    const video = document.createElement("video");
+    Object.assign(video, { crossOrigin: "use-credentials", muted: true, preload: "auto", src: url });
+    entry = { port, url, video };
+    beside.push(entry);
+    while (beside.length > 3) {
+      close(beside[0]);
+    }
+  }
+  entry.used = performance.now();
+  const { video } = entry;
+  if (video.error) {
+    throw new Error("the video file cannot be read");
+  }
+  if (Math.abs(video.currentTime - time) > (playing ? 0.8 : 0.05)) {
+    video.currentTime = time + (playing ? 0.2 : 0); // a little ahead: by the time of the answer the page is there
+  }
+  if (playing) {
+    video.play().catch(() => {});
+  } else {
+    video.pause();
+  }
+  const until = performance.now() + 3000;
+  while (video.readyState < 2 || video.seeking) {
+    if (video.error || performance.now() > until) {
+      throw new Error("the video file is not ready");
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  return pixels(video, video.videoWidth, video.videoHeight, 448);
+}
+
+/** What the element shows, at most [side] px, for the worker. (convertToBlob takes a second in a hidden document.) */
+function pixels(element, width, height, side) {
+  const scale = Math.min(1, side / Math.max(width, height));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(element, 0, 0, canvas.width, canvas.height);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+function close(entry) {
+  beside.splice(beside.indexOf(entry), 1);
+  entry.video.pause();
+  entry.video.removeAttribute("src");
+  entry.video.load(); // stops the download
+}
+setInterval(() => beside.filter((e) => performance.now() - e.used > 5000).forEach(close), 2500);
+
 /**
  * One video frame. The faces are answered at once (tens of ms, in a worker of its own, so pictures do not hold a
  * playing video). Women without a visible face and nudity need the whole-picture model: now and then ("deep"),
  * when no picture is waiting, as a second answer.
  */
-async function checkFrame(port, { id, data, deep }) {
+async function checkFrame(port, { id, data, deep, url, time, playing }) {
   const { level } = settings;
   const answer = (v) => post(port, { t: "frame", id, v });
   try {
-    const blob = await (await fetch(data)).blob();
+    const image = data ? await (await fetch(data)).blob() : await frameOfFile(port, url, time, playing);
     if (level < 3) {
-      const { v } = await video.call({ kind: "frame", blob });
+      const { v } = await video.call({ kind: "frame", image });
       answer(v);
       if (v !== "clean") {
         return;
@@ -498,7 +549,7 @@ async function checkFrame(port, { id, data, deep }) {
     if (deep && running === 0) {
       running++;
       try {
-        answer((await pictures.call({ kind: "scene", blob, level })).v);
+        answer((await pictures.call({ kind: "scene", image, level })).v);
       } finally {
         running--;
         pump();
@@ -529,7 +580,10 @@ chrome.runtime.onConnect.addListener((port) => {
       await checkFrame(port, message);
     }
   });
-  port.onDisconnect.addListener(() => leave(port));
+  port.onDisconnect.addListener(() => {
+    leave(port);
+    beside.filter((e) => e.port === port).forEach(close);
+  });
   post(port, { t: "ready" });
 });
 
