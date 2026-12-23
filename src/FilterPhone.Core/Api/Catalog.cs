@@ -16,10 +16,25 @@ public sealed record CatalogCategory(string Id, string Title, string Description
 public sealed record CatalogOption(string Id, string Category, string Title, string Description, bool Popular, string Warning,
     bool? AppliesToPc);
 
-/// <summary><c>GET /v1/catalog</c>: what a new customer can choose in the registration form.</summary>
+/// <summary>One choice of a "pick one" question: a browsing level or how videos play (server: catalog.pc_catalog).</summary>
+public sealed record CatalogChoice(string Id, string Title, string Summary, string Description);
+
+/// <summary>A switch of a computer (server: catalog.DESKTOP_TEXTS), e.g. ad blocking or the Microsoft Store.</summary>
+public sealed record CatalogSetting(string Id, string Group, string Title, string Description, bool Default);
+
+/// <summary><c>GET /v1/catalog?platform=windows</c>: what a new customer can choose in the registration form.</summary>
 public sealed record Catalog(IReadOnlyList<CatalogLevel> Levels, IReadOnlyList<CatalogCategory> Categories,
     IReadOnlyList<CatalogOption> Options)
 {
+    /// <summary>Which sites Chrome opens; empty when an older server does not offer it.</summary>
+    public IReadOnlyList<CatalogChoice> WebLevels { get; init; } = [];
+
+    /// <summary>How videos play in Chrome; empty when an older server does not offer it.</summary>
+    public IReadOnlyList<CatalogChoice> Video { get; init; } = [];
+
+    /// <summary>The computer's switches; empty when an older server does not offer them.</summary>
+    public IReadOnlyList<CatalogSetting> Settings { get; init; } = [];
+
     /// <summary>The options a computer can enforce (all of them, if the server does not say).</summary>
     [JsonIgnore]
     public IEnumerable<CatalogOption> ForPc => Options.Where(o => o.AppliesToPc != false);
@@ -48,8 +63,26 @@ public sealed record Catalog(IReadOnlyList<CatalogLevel> Levels, IReadOnlyList<C
         {
             throw new ApiException(ApiErrorKind.InvalidResponse, 200, null);
         }
-        return new Catalog(levels, categories, options);
+        var web = root.TryGetProperty("web", out var w) && w.ValueKind == JsonValueKind.Object ? Choices(w, "levels") : [];
+        return new Catalog(levels, categories, options)
+        {
+            WebLevels = web.Where(c => IsWebLevel(c.Id)).ToList(),
+            Video = Choices(root, "video").Where(c => c.Id is "filter" or "allow" or "block").ToList(),
+            Settings = Items(root, "settings")
+                .Select(e => new CatalogSetting(Json.String(e, "id"), Json.String(e, "group"), Json.String(e, "title"),
+                    Json.String(e, "desc"), Json.Bool(e, "default") ?? false))
+                .Where(s => IsOptionId(s.Id) && s.Title.Length > 0)
+                .ToList(),
+        };
     }
+
+    /// <summary>The browsing levels this version knows ("" is every site except the forbidden ones).</summary>
+    public static bool IsWebLevel(string id) => id is "" or "essential" or "clean" or "shopping";
+
+    private static List<CatalogChoice> Choices(JsonElement root, string name) => Items(root, name)
+        .Select(e => new CatalogChoice(Json.String(e, "id"), Json.String(e, "title"), Json.String(e, "short"), Json.String(e, "desc")))
+        .Where(c => c.Title.Length > 0)
+        .ToList();
 
     /// <summary>Option ids are short lowercase identifiers (e.g. "whatsapp_status").</summary>
     public static bool IsOptionId(string id) =>
@@ -65,6 +98,12 @@ public sealed record Catalog(IReadOnlyList<CatalogLevel> Levels, IReadOnlyList<C
 public sealed record RegistrationForm(string Name, string Phone, string Email, int Level, IReadOnlyList<string> Options,
     string Note, string DeviceName)
 {
+    /// <summary>Which sites Chrome opens (see <see cref="Catalog.WebLevels"/>).</summary>
+    public string WebLevel { get; init; } = string.Empty;
+
+    /// <summary>The computer's switches the customer chose (see <see cref="Catalog.Settings"/>).</summary>
+    public IReadOnlyDictionary<string, bool> Desktop { get; init; } = new Dictionary<string, bool>();
+
     /// <summary>Hebrew reason the form cannot be sent, or null when it is valid (same rules as the server).</summary>
     public string? Problem()
     {
@@ -85,7 +124,7 @@ public sealed record RegistrationForm(string Name, string Phone, string Email, i
         {
             return "נא לבחור רמת סינון.";
         }
-        return Options.All(Catalog.IsOptionId) ? null : "אחת מאפשרויות החסימה לא תקינה.";
+        return Catalog.IsWebLevel(WebLevel) && Options.Concat(Desktop.Keys).All(Catalog.IsOptionId) ? null : "אחת מאפשרויות החסימה לא תקינה.";
     }
 
     private static bool IsEmail(string s)

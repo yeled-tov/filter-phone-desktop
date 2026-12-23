@@ -30,9 +30,10 @@ Third-party components in the FilterPhone Chrome component
 
 4) models/siglip.onnx (the whole-picture model, the same model as the FilterPhone server)
    SigLIP 2 base, patch 32, 256 x 256 (Google): https://huggingface.co/google/siglip2-base-patch32-256
-   License: Apache License 2.0. Vision part, ONNX with 4-bit weights: vision_model_q4.onnx from
+   License: Apache License 2.0. Vision part, ONNX: vision_model.onnx from
    https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX (revision 7efccb86)
-   SHA-256 9e82237d9a1d89948502aff9df02129c28698d793e01f15f62e2267682615499
+   SHA-256 0ddb7507cfcb54c2cd503029949add9dc6586de67164bb69c2c09588cdcc9719; FilterPhone changed it to 8-bit
+   (training/siglip_int8.py): SHA-256 564810b191f6f1476540f58a18e69046247f566191715c6467240fc4d3ade7a7
    models/heads.json: FilterPhone's classifier on top of it (the server's), trained by FilterPhone.
 
 5) lib/ (ONNX Runtime Web 1.31.1)

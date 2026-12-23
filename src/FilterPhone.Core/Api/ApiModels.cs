@@ -55,7 +55,7 @@ public sealed record DesktopControls(bool ChromeOnly, bool BlockStore, IReadOnly
 {
     /// <summary>The optional Windows-only toggles the server can send (server: catalog.DESKTOP_DEFAULTS).</summary>
     public static readonly IReadOnlyList<string> ExtraNames =
-        ["block_copilot", "block_widgets", "block_spotlight", "block_web_search", "block_removable"];
+        ["block_copilot", "block_widgets", "block_spotlight", "block_web_search", "block_removable", "block_downloads"];
 
     public bool Extra(string name) => Extras.TryGetValue(name, out var on) && on;
 
@@ -70,6 +70,59 @@ public sealed record DesktopControls(bool ChromeOnly, bool BlockStore, IReadOnly
     /// on the product's API host (<see cref="Network.SecureDns.IsValidTemplate"/>); null when not sent or not valid.
     /// </summary>
     public string? DnsTemplate { get; init; }
+
+    /// <summary>What FilterPhone's extension in Chrome enforces (server: windows.chrome); null when not sent.</summary>
+    public ChromeFilter? Chrome { get; init; }
+}
+
+/// <summary>
+/// The settings of FilterPhone's extension in Chrome, as the dashboard set them. The extension also asks the server for
+/// them by itself; these are what it starts with, and what it keeps while the server cannot be reached. A value that is
+/// missing or not known is left out, and the extension then uses its own (strict) default.
+/// </summary>
+public sealed record ChromeFilter
+{
+    private static readonly Dictionary<string, string[]> Allowed = new(StringComparer.Ordinal)
+    {
+        ["images"] = ["filter", "hide"],
+        ["video"] = ["filter", "allow", "block"],
+        ["web"] = ["", "essential", "clean", "shopping"],
+        ["shorts"] = ["allow", "block"],
+        ["googleImages"] = ["allow", "block"],
+    };
+
+    /// <summary>The names of the text settings (extension/schema.json), the server's address and key first.</summary>
+    public static readonly IReadOnlyList<string> TextNames = ["server", "token", .. Allowed.Keys];
+
+    /// <summary>1 strict … 3 basic, 0 no picture filtering; null when not sent.</summary>
+    public int? Level { get; init; }
+
+    /// <summary>The text settings that were sent and are valid, by their name in the extension's schema.</summary>
+    public IReadOnlyDictionary<string, string> Text { get; init; } = new Dictionary<string, string>();
+
+    public override string ToString() => $"ChromeFilter(level={Level}, {string.Join(", ", Text.Where(t => t.Key != "token").Select(t => t.Key + "=" + t.Value))})";
+
+    internal static ChromeFilter Parse(JsonElement e, Uri apiBase)
+    {
+        var text = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, values) in Allowed)
+        {
+            if (e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && values.Contains(v.GetString()))
+            {
+                text[name] = v.GetString()!;
+            }
+        }
+        // Picture addresses are only ever sent to the product's own server.
+        var token = Json.String(e, "token");
+        if (Uri.TryCreate(Json.String(e, "server"), UriKind.Absolute, out var server) && server.Scheme == Uri.UriSchemeHttps
+            && server.IsDefaultPort && server.Host.Equals(apiBase.Host, StringComparison.OrdinalIgnoreCase)
+            && token.Length is >= 16 and <= 200 && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+        {
+            text["server"] = "https://" + server.Host;
+            text["token"] = token;
+        }
+        return new ChromeFilter { Level = Json.NullableInt(e, "level") is >= 0 and <= 3 and var level ? level : null, Text = text };
+    }
 }
 
 /// <summary>What the PC verified, per protection layer, for the dashboard (server: heartbeat "windows").</summary>

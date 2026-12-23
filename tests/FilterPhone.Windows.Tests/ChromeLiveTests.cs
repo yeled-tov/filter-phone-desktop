@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using FilterPhone.Core;
+using FilterPhone.Core.Api;
 using FilterPhone.Core.Policy;
 using FilterPhone.Service.Infrastructure;
 using FilterPhone.Service.Policy;
@@ -81,7 +82,7 @@ public sealed class ChromeLiveTests : IDisposable
     public async Task Sites_open_only_with_the_filter_and_only_through_our_dns()
     {
         BrowsingHold.Set(hold: true, Log);
-        FilterExtensionEnforcer.Apply(_state, paused: false, Log);
+        FilterExtensionEnforcer.Apply(_state, paused: false, new ChromeFilter(), Log);
         AdBlockEnforcer.Apply(_state, Log);
         var port = await StartChromeAsync();
 

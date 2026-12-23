@@ -14,7 +14,7 @@
   │                     https://api.filterphone.com/dns-query/<id>-<חתימה>
   │                     ▼ fp-api בודק את החתימה ומעביר ל-AdGuard (לקוח fpw<id>)
   │                     אתר חסום → 0.0.0.0 → Chrome נכשל מיד
-  ├─ תמונות ─────────▶ התוסף של FilterPhone בתוך Chrome (בודק במחשב עצמו)
+  ├─ תמונות ─────────▶ התוסף של FilterPhone בתוך Chrome (שואל את השרת לפי כתובת; גיבוי — במחשב)
   └─ פרסומות ────────▶ התוסף AdBlocker Ultimate
 ```
 

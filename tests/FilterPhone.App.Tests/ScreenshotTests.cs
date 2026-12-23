@@ -134,17 +134,19 @@ public sealed class ScreenshotTests
             vm.Registration.Phone = "050-1234567";
             vm.Registration.DeviceName = "המחשב בסלון";
             vm.Registration.Step = 1;
-            Render(vm, "03-register-level");
+            Render(vm, "03-register-level", 1100);
             vm.Registration.Step = 2;
+            Render(vm, "03b-register-sites");
+            vm.Registration.Step = 3;
             foreach (var o in vm.Registration.Popular.Take(3))
             {
                 o.IsSelected = true;
             }
             vm.Registration.Categories[2].IsExpanded = true;
-            Render(vm, "04-register-blocks", 1300);
+            Render(vm, "04-register-blocks", 2600);
             vm.Registration.Note = "בבקשה לחסום גם את אתר החדשות שאני רגיל לקרוא";
-            vm.Registration.Step = 3;
-            Render(vm, "05-register-summary", 1000);
+            vm.Registration.Step = 4;
+            Render(vm, "05-register-summary", 1100);
 
             vm = new MainViewModel();
             vm.ShowForPreview(AppScreen.Activation);
@@ -274,12 +276,61 @@ public sealed class ScreenshotTests
             var reg = new RegistrationViewModel((_, _, _) => throw new InvalidOperationException("no service in tests"));
             reg.Apply(catalog);
             var offered = reg.Categories.SelectMany(c => c.Options).Select(o => o.Id).ToHashSet();
-            Assert.Equal(catalog.ForPc.Select(o => o.Id).ToHashSet(), offered);
+            Assert.Equal(catalog.ForPc.Select(o => o.Id).Where(id => id != "video_off").ToHashSet(), offered);   // videos: one question
+            Assert.DoesNotContain("גוגל פליי", string.Join(' ', catalog.Options.Select(o => o.Title + o.Description)), StringComparison.Ordinal);
             Assert.DoesNotContain(catalog.Options.Where(o => o.AppliesToPc == false).Select(o => o.Id), offered.Contains);
             Assert.Equal(1, reg.SelectedLevel?.Level);              // like the phone app: level 1 by default
             reg.Popular[0].IsSelected = true;                        // a chip and its category row are the same item
             Assert.Contains(reg.Popular[0].Title, reg.SelectedTitles);
             Assert.Contains(reg.Categories, c => c.Options.Contains(reg.Popular[0]) && c.CountText.StartsWith("1 נבחרו", StringComparison.Ordinal));
         });
+    }
+
+    [Fact]
+    public void The_registration_sends_the_browsing_level_the_videos_and_the_switches()
+    {
+        RunSta(() =>
+        {
+            var sent = new List<System.Text.Json.Nodes.JsonObject>();
+            var reg = new RegistrationViewModel((_, args, _) =>
+            {
+                sent.Add(args!);
+                return Task.FromResult(new ServiceReply(false, "network", null, null));
+            })
+            { Name = "משה כהן", Phone = "050-1234567" };
+            reg.Apply(SampleCatalog());
+            Assert.Equal("מסוננים", reg.Video.Single(v => v.IsSelected).Title);        // the default: videos play, filtered
+            Pick(reg.Video, "block");
+            Pick(reg.WebLevels, "clean");
+            reg.ChromeSettings.Single(s => s.Id == "block_downloads").IsOn = true;
+            reg.ChromeSettings.Single(s => s.Id == "block_ads").IsOn = false;
+            reg.Apply(SampleCatalog());                                                // the list arrives again: nothing is lost
+            reg.Step = 4;
+            reg.NextCommand.Execute(null);
+            var args = Assert.Single(sent);
+            Assert.Equal("clean", (string?)args["webLevel"]);
+            Assert.Equal(["video_off"], args["options"]!.AsArray().Select(o => (string)o!));
+            Assert.Equal("{\"block_ads\":false,\"block_downloads\":true}", args["desktop"]!.ToJsonString());
+
+            reg.Prefill(new RegistrationInfo
+            {
+                Status = "rejected",
+                Name = "משה כהן",
+                Phone = "050-1234567",
+                Level = 2,
+                WebLevel = "essential",
+                Desktop = new Dictionary<string, bool> { ["video_open"] = true },
+            });
+            Assert.Equal((2, "essential", "allow"), (reg.SelectedLevel!.Level, reg.WebLevels.Single(w => w.IsSelected).Id, reg.Video.Single(v => v.IsSelected).Id));
+            Assert.True(reg.ChromeSettings.Single(s => s.Id == "block_ads").IsOn);
+        });
+
+        static void Pick(IEnumerable<ChoiceItem> items, string id)
+        {
+            foreach (var i in items)
+            {
+                i.IsSelected = i.Id == id;              // the radio buttons do this on the screen
+            }
+        }
     }
 }

@@ -13,6 +13,7 @@ namespace FilterPhone.Service.Infrastructure;
 internal static class Choices
 {
     public const string ServerKey = @"SOFTWARE\FilterPhone Desktop\Server";
+    private const string ChromeFilterKey = ServerKey + @"\Chrome";
 
     public static bool ChromeOnly => Consent.ChromeOnly && ServerAllows("ChromeOnly");
     public static bool BlockStore => Consent.BlockStore && ServerAllows("BlockStore");
@@ -35,6 +36,38 @@ internal static class Choices
             return key?.GetValue("DnsTemplate") is string t && Core.Network.SecureDns.IsValidTemplate(t, Core.ProductConfig.Current.ApiBaseUrl)
                 ? t
                 : null;
+        }
+    }
+
+    /// <summary>What FilterPhone's extension in Chrome enforces, as last sent by the server (empty until then).</summary>
+    public static ChromeFilter ChromeFilter
+    {
+        get
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(ChromeFilterKey);
+            var text = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var name in ChromeFilter.TextNames)
+            {
+                if (key?.GetValue(name) is string value)
+                {
+                    text[name] = value;
+                }
+            }
+            return new ChromeFilter { Level = key?.GetValue("level") as int?, Text = text };
+        }
+    }
+
+    /// <summary>Keeps the extension's settings for when the PC is offline. The service hands them to Chrome on its next tick.</summary>
+    private static void Save(ChromeFilter filter)
+    {
+        using var key = Registry.LocalMachine.CreateSubKey(ChromeFilterKey, writable: true);
+        if (filter.Level is { } level)
+        {
+            key.SetValue("level", level, Microsoft.Win32.RegistryValueKind.DWord);
+        }
+        foreach (var (name, value) in filter.Text)
+        {
+            key.SetValue(name, value, Microsoft.Win32.RegistryValueKind.String);
         }
     }
 
@@ -64,6 +97,10 @@ internal static class Choices
         if (controls.DnsTemplate is { } dns && key.GetValue("DnsTemplate") as string != dns)
         {
             key.SetValue("DnsTemplate", dns, Microsoft.Win32.RegistryValueKind.String);
+        }
+        if (controls.Chrome is { } chrome)
+        {
+            Save(chrome);
         }
         return changed;
     }

@@ -174,7 +174,7 @@ internal sealed partial class PipeServer(ILogger<PipeServer> log, ProtectionEngi
 
             case IpcProtocol.Commands.Register:
                 {
-                    IpcProtocol.RejectUnknownArgs(req.Args, "name", "phone", "email", "level", "options", "note", "deviceName");
+                    IpcProtocol.RejectUnknownArgs(req.Args, "name", "phone", "email", "level", "options", "webLevel", "desktop", "note", "deviceName");
                     var form = new RegistrationForm(
                         IpcProtocol.OptionalString(req.Args, "name", 80, IpcProtocol.PersonNamePattern())?.Trim() ?? string.Empty,
                         IpcProtocol.OptionalString(req.Args, "phone", 30, PhonePattern())?.Trim() ?? string.Empty,
@@ -182,7 +182,11 @@ internal sealed partial class PipeServer(ILogger<PipeServer> log, ProtectionEngi
                         IpcProtocol.OptionalInt(req.Args, "level", 1, 3) ?? 0,
                         IpcProtocol.OptionalStringArray(req.Args, "options", 100, OptionIdPattern()),
                         IpcProtocol.OptionalString(req.Args, "note", 1500, IpcProtocol.PersonTextPattern())?.Trim() ?? string.Empty,
-                        IpcProtocol.OptionalString(req.Args, "deviceName", 60, IpcProtocol.DeviceNamePattern())?.Trim() ?? string.Empty);
+                        IpcProtocol.OptionalString(req.Args, "deviceName", 60, IpcProtocol.DeviceNamePattern())?.Trim() ?? string.Empty)
+                    {
+                        WebLevel = IpcProtocol.OptionalString(req.Args, "webLevel", 20) ?? string.Empty,
+                        Desktop = IpcProtocol.OptionalSwitches(req.Args, "desktop", 50, OptionIdPattern()),
+                    };
                     if (form.Problem() is { } problem)
                     {
                         return Error(req, IpcProtocol.Errors.BadRequest, problem);

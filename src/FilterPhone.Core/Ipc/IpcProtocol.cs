@@ -236,6 +236,32 @@ public static partial class IpcProtocol
         return list;
     }
 
+    /// <summary>Reads an optional object of switches (name → on/off), each name matching <paramref name="allowed"/>.</summary>
+    public static IReadOnlyDictionary<string, bool> OptionalSwitches(JsonObject args, string name, int maxItems, Regex allowed)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(allowed);
+        var result = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var node = args[name];
+        if (node is null)
+        {
+            return result;
+        }
+        if (node is not JsonObject switches || switches.Count > maxItems)
+        {
+            throw new InvalidDataException($"Argument '{name}' must be a small object.");
+        }
+        foreach (var (key, value) in switches)
+        {
+            if (!allowed.IsMatch(key) || value?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                throw new InvalidDataException($"Argument '{name}' has an invalid item.");
+            }
+            result[key] = value.GetValue<bool>();
+        }
+        return result;
+    }
+
     public static void RejectUnknownArgs(JsonObject args, params string[] allowed)
     {
         ArgumentNullException.ThrowIfNull(args);

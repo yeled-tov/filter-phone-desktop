@@ -21,7 +21,7 @@ concurrency:
 
 env:
   # The same pinned backend commit as build.yml: the extension takes the server's heads from it.
-  FILTERPHONE_BACKEND_COMMIT: "ca7249bc6cb1cc027f1ac23af532f96056f6fd87"
+  FILTERPHONE_BACKEND_COMMIT: "da01393d452cbea8dccfbfe8272cfa03ee8c9970"
   PLAYWRIGHT_VERSION: "1.63.0"
 
 jobs:
@@ -53,6 +53,15 @@ jobs:
           cache: npm
           cache-dependency-path: extension/package-lock.json
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: extension/training/requirements.txt
+
+      # build.mjs makes the 8-bit picture model with these (the exact versions: its result is checked by SHA-256).
+      - run: pip install -r training/requirements.txt
+
       - run: npm ci
 
       - name: Unit tests
@@ -62,7 +71,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: extension/.cache
-          key: chrome-models-${{ hashFiles('extension/build.mjs') }}
+          key: chrome-models-${{ hashFiles('extension/build.mjs', 'extension/training/siglip*', 'extension/training/requirements.txt') }}
 
       - name: Chromium for the end-to-end test
         run: |

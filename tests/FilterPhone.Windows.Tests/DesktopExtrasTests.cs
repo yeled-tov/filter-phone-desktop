@@ -1,3 +1,4 @@
+using FilterPhone.Core.Api;
 using FilterPhone.Core.Policy;
 using FilterPhone.Service.Infrastructure;
 using FilterPhone.Service.Policy;
@@ -70,6 +71,31 @@ public sealed class DesktopExtrasTests : IDisposable
         DesktopExtrasEnforcer.Apply(state, NullLogger.Instance);
         Assert.Null(Current());
         Assert.Empty(state.DesktopExtraBackup);
+    }
+
+    [Fact]
+    public void The_extension_in_chrome_gets_the_dashboards_settings()
+    {
+        var policyPath = MachinePolicies.ChromeKey + @"\3rdparty\extensions\" + FilterExtensionEnforcer.ExtensionId + @"\policy";
+        var state = new MachineState();
+        try
+        {
+            Assert.True(FilterExtensionEnforcer.Available);
+            var filter = new ChromeFilter { Level = 2, Text = new Dictionary<string, string> { ["video"] = "allow", ["web"] = "" } };
+            Assert.True(FilterExtensionEnforcer.Apply(state, paused: false, filter, NullLogger.Instance));
+            Assert.False(FilterExtensionEnforcer.Apply(state, paused: false, filter, NullLogger.Instance));       // nothing new
+            using (var key = Registry.LocalMachine.OpenSubKey(policyPath))
+            {
+                Assert.Equal((0, 2, "allow", ""), ((int)key!.GetValue("paused")!, (int)key.GetValue("level")!, (string)key.GetValue("video")!, (string)key.GetValue("web")!));
+            }
+            Assert.True(FilterExtensionEnforcer.Apply(state, paused: true, filter with { Level = 3 }, NullLogger.Instance));
+        }
+        finally
+        {
+            FilterExtensionEnforcer.RemoveAll(state, force: true);
+        }
+        using var left = Registry.LocalMachine.OpenSubKey(policyPath);
+        Assert.Null(left);
     }
 
     [Fact]

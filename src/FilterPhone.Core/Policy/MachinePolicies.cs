@@ -151,6 +151,7 @@ public static class MachinePolicies
                 new(SearchKey, "ConnectedSearchUseWeb", RegistryValueKind.DWord, 0),
             ],
             ["block_removable"] = [new(RemovableKey, "Deny_All", RegistryValueKind.DWord, 1)],
+            ["block_downloads"] = [new(ChromeKey, "DownloadRestrictions", RegistryValueKind.DWord, 3)],     // 3 = no downloads
         };
 
     /// <summary>DISM default-associations file mapping web links and pages to Google Chrome.</summary>

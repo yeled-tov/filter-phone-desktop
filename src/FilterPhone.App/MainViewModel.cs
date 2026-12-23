@@ -148,7 +148,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         : IsRejected ? "הבקשה לא אושרה. אפשר לשלוח בקשה חדשה." : "הבקשה התקבלה ומחכה לאישור. נעדכן ברגע שהיא תאושר.";
     public string PendingWho => _snapshot?.Registration is { } r ? $"{r.Name} · {r.Phone}" : string.Empty;
     public string PendingLevel => _snapshot?.Registration is { Level: > 0 } r ? "רמת סינון: " + Registration.LevelName(r.Level) : string.Empty;
-    public IReadOnlyList<string> PendingOptions => _snapshot?.Registration is { } r ? Registration.TitlesOf(r.Options) : [];
+    public IReadOnlyList<string> PendingOptions => _snapshot?.Registration is { } r
+        ? [.. Registration.ChoicesOf(r), .. Registration.TitlesOf(r)] : [];
     public bool HasPendingOptions => PendingOptions.Count > 0;
     public string PendingNote => _snapshot?.Registration?.Note is { Length: > 0 } n ? "הערה: " + n : string.Empty;
     public bool HasPendingNote => PendingNote.Length > 0;

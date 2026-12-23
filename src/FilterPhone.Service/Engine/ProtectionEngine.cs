@@ -199,7 +199,7 @@ internal sealed class ProtectionEngine(
             {
                 started = BrowsingHold.Set(hold: true, log);            // first, so nothing opens before the rest is in place
             }
-            changed |= FilterExtensionEnforcer.Apply(_state, paused: false, log);
+            changed |= FilterExtensionEnforcer.Apply(_state, paused: false, Choices.ChromeFilter, log);
             if (template is not null && SecureDnsEnforcer.Apply(_state, template))
             {
                 changed = true;
@@ -343,7 +343,7 @@ internal sealed class ProtectionEngine(
         {
             BrowsingHold.Set(hold: false, log);                               // browsing opens first
             await chromeOnly.RemoveAsync(_state, ct).ConfigureAwait(false);   // browser restriction + Store block + Chrome settings off
-            FilterExtensionEnforcer.Apply(_state, paused: true, log);
+            FilterExtensionEnforcer.Apply(_state, paused: true, Choices.ChromeFilter, log);
             DesktopExtrasEnforcer.RemoveAll(_state);                          // optional Windows blocks off
             AdBlockEnforcer.RemoveAll(_state);                                // ad-blocking extension off
             _state.Save();
@@ -441,7 +441,10 @@ internal sealed class ProtectionEngine(
     private async Task EnsureChromeOnlyAsync(DateTimeOffset now, CancellationToken ct)
     {
         // Optional Windows blocks the dashboard turned on (Copilot, widgets, Spotlight, web search, USB).
-        DesktopExtrasEnforcer.Apply(_state, log);
+        if (DesktopExtrasEnforcer.Apply(_state, log))
+        {
+            ChromePolicyRefresh.Notify(log);        // one of them (downloads) is a Chrome policy
+        }
         if (InstallingChrome(now, ct))
         {
             Set(Layers.ChromeOnly, CheckState.Pending, "chrome_installing");
@@ -663,6 +666,8 @@ internal sealed class ProtectionEngine(
                 Email = form.Email.Trim(),
                 Level = form.Level,
                 Options = [.. form.Options],
+                WebLevel = form.WebLevel,
+                Desktop = new Dictionary<string, bool>(form.Desktop),
                 Note = form.Note.Trim(),
                 SubmittedAt = DateTimeOffset.UtcNow,
             };
@@ -924,6 +929,8 @@ internal sealed class ProtectionEngine(
                 Email = reg.Email,
                 Level = reg.Level,
                 Options = [.. reg.Options],
+                WebLevel = reg.WebLevel,
+                Desktop = new Dictionary<string, bool>(reg.Desktop),
                 Note = reg.Note,
                 SubmittedAt = reg.SubmittedAt,
                 LastChecked = reg.LastChecked,

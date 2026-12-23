@@ -33,7 +33,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
   # The exact commit of yeled-tov/filterphone the API contract tests run against.
-  FILTERPHONE_BACKEND_COMMIT: "ca7249bc6cb1cc027f1ac23af532f96056f6fd87"
+  FILTERPHONE_BACKEND_COMMIT: "da01393d452cbea8dccfbfe8272cfa03ee8c9970"
   # Only to test the upgrade from the versions that had a VPN: our installer does not contain it.
   WIREGUARD_VERSION: "1.1.1"
   WIREGUARD_SHA256: "7bfed60ad61b785c914b38b61555a975488e1d3ec472dbfb2fcdf498fca75242"

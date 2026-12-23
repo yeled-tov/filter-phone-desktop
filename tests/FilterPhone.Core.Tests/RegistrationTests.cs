@@ -85,6 +85,39 @@ public class RegistrationTests
     }
 
     [Fact]
+    public async Task The_form_of_a_computer_offers_and_sends_browsing_levels_videos_and_switches()
+    {
+        const string json = """
+            {"platform": "windows", "levels": [{"level": 1, "name": "מחמיר", "short": "", "desc": ""}], "categories": [], "options": [],
+             "web": {"levels": [{"id": "clean", "title": "נקי לגמרי", "short": "אתרים נקיים", "desc": "..."},
+                                {"id": "future", "title": "חדש", "short": "", "desc": ""},
+                                {"id": "", "title": "פתוח", "short": "", "desc": ""}]},
+             "video": [{"id": "filter", "title": "מסוננים", "desc": "..."}, {"id": "other", "title": "x", "desc": ""}],
+             "settings": [{"id": "block_ads", "group": "chrome", "title": "חסימת פרסומות", "desc": "", "default": true},
+                          {"id": "BAD", "group": "chrome", "title": "x", "desc": "", "default": true}]}
+            """;
+        var handler = new FakeHandler((req, _) => req.Method == HttpMethod.Get
+            ? FakeHandler.Json(HttpStatusCode.OK, json)
+            : FakeHandler.Json(HttpStatusCode.Created, "{\"device_id\": 12, \"token\": \"" + new string('t', 43) + "\", \"request_id\": 5}"));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var c = await client.GetCatalogAsync(default);
+        Assert.Equal("?platform=windows", handler.Calls[0].Request.RequestUri!.Query);
+        Assert.Equal(["clean", ""], c.WebLevels.Select(w => w.Id));       // a level this version does not know is not offered
+        Assert.Equal(["filter"], c.Video.Select(v => v.Id));
+        Assert.True(Assert.Single(c.Settings).Default);
+        var overIpc = JsonSerializer.Deserialize<Catalog>(JsonSerializer.Serialize(c))!;
+        Assert.Equal(c.WebLevels, overIpc.WebLevels);
+        Assert.Equal(c.Settings, overIpc.Settings);
+
+        var form = Form() with { WebLevel = "clean", Desktop = new Dictionary<string, bool> { ["block_ads"] = false } };
+        await client.RegisterAsync(form, "", default);
+        using var body = JsonDocument.Parse(handler.Calls[1].Body!);
+        Assert.Equal("clean", body.RootElement.GetProperty("web_level").GetString());
+        Assert.False(body.RootElement.GetProperty("desktop").GetProperty("block_ads").GetBoolean());
+        Assert.NotNull((form with { WebLevel = "anything" }).Problem());
+    }
+
+    [Fact]
     public async Task Cancel_deletes_the_pending_device()
     {
         var handler = new FakeHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NoContent));
@@ -113,6 +146,8 @@ public class RegistrationTests
             ["level"] = 2,
             ["options"] = new JsonArray("instagram", "youtube"),
             ["bad"] = new JsonArray("Instagram!"),
+            ["desktop"] = new JsonObject { ["block_ads"] = false, ["block_downloads"] = true },
+            ["badSwitch"] = new JsonObject { ["block_ads"] = "yes" },
             ["many"] = new JsonArray([.. Enumerable.Range(0, 101).Select(i => (JsonNode)"a")]),
         };
         var id = new System.Text.RegularExpressions.Regex("^[a-z0-9_]{1,40}$");
@@ -124,6 +159,12 @@ public class RegistrationTests
         Assert.Throws<InvalidDataException>(() => IpcProtocol.OptionalStringArray(args, "bad", 100, id));
         Assert.Throws<InvalidDataException>(() => IpcProtocol.OptionalStringArray(args, "many", 100, id));
         Assert.Empty(IpcProtocol.OptionalStringArray(args, "missing", 100, id));
+        var switches = IpcProtocol.OptionalSwitches(args, "desktop", 50, id);
+        Assert.True(switches["block_downloads"] && !switches["block_ads"]);
+        Assert.Throws<InvalidDataException>(() => IpcProtocol.OptionalSwitches(args, "badSwitch", 50, id));
+        Assert.Throws<InvalidDataException>(() => IpcProtocol.OptionalSwitches(args, "desktop", 1, id));
+        Assert.Throws<InvalidDataException>(() => IpcProtocol.OptionalSwitches(args, "level", 50, id));
+        Assert.Empty(IpcProtocol.OptionalSwitches(args, "missing", 50, id));
         Assert.Matches(IpcProtocol.PersonTextPattern(), "שורה\nשורה שנייה");
         Assert.DoesNotMatch(IpcProtocol.PersonTextPattern(), "abc‮def");
         Assert.True(IpcProtocol.Commands.All.Contains(IpcProtocol.Commands.Register));

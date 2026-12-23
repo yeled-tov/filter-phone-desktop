@@ -99,10 +99,10 @@ public sealed partial class FilterPhoneApiClient : IDisposable
     /// </summary>
     private static string UnusedKey() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
-    /// <summary><c>GET /v1/catalog</c>: filtering levels and blocking options for the registration form.</summary>
+    /// <summary><c>GET /v1/catalog</c>: what a computer can filter and block, for the registration form.</summary>
     public async Task<Catalog> GetCatalogAsync(CancellationToken ct)
     {
-        using var doc = await SendAsync(HttpMethod.Get, "/v1/catalog", null, null, ct).ConfigureAwait(false);
+        using var doc = await SendAsync(HttpMethod.Get, "/v1/catalog?platform=" + ProductConfig.Platform, null, null, ct).ConfigureAwait(false);
         return Catalog.Parse(doc.RootElement);
     }
 
@@ -124,6 +124,8 @@ public sealed partial class FilterPhoneApiClient : IDisposable
             ["email"] = Clip(form.Email, 200),
             ["level"] = form.Level,
             ["options"] = form.Options.Distinct(StringComparer.Ordinal).Take(100).ToArray(),
+            ["web_level"] = form.WebLevel,
+            ["desktop"] = form.Desktop,
             ["note"] = Clip(form.Note, 1500),
             ["public_key"] = UnusedKey(),
             ["device_name"] = Clip(form.DeviceName, 60),
@@ -199,6 +201,7 @@ public sealed partial class FilterPhoneApiClient : IDisposable
             {
                 BlockAds = Json.Bool(w, "block_ads") ?? true,
                 DnsTemplate = dns,
+                Chrome = w.TryGetProperty("chrome", out var c) && c.ValueKind == JsonValueKind.Object ? ChromeFilter.Parse(c, _base) : null,
             };
             var key = Json.String(w, "removal_key");
             removalKey = Removal.RemovalCode.IsValidKey(key) ? key : null;

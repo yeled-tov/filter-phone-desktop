@@ -47,6 +47,41 @@ public sealed class LevelItem(CatalogLevel level) : Bindable
     }
 }
 
+/// <summary>One answer of a "pick one" question: a browsing level, or how videos play.</summary>
+public sealed class ChoiceItem(CatalogChoice choice) : Bindable
+{
+    private bool _selected;
+
+    public string Id { get; } = choice.Id;
+    public string Title { get; } = choice.Title;
+    public string Summary { get; } = choice.Summary;
+    public string Description { get; } = choice.Description;
+    public bool HasSummary => Summary.Length > 0;
+
+    public bool IsSelected
+    {
+        get => _selected;
+        set => Set(ref _selected, value);
+    }
+}
+
+/// <summary>A switch of the computer (ad blocking, downloads, the Microsoft Store…).</summary>
+public sealed class SettingItem(CatalogSetting setting, bool on) : Bindable
+{
+    private bool _on = on;
+
+    public string Id { get; } = setting.Id;
+    public string Title { get; } = setting.Title;
+    public string Description { get; } = setting.Description;
+    public bool Default { get; } = setting.Default;
+
+    public bool IsOn
+    {
+        get => _on;
+        set => Set(ref _on, value);
+    }
+}
+
 public sealed class OptionItem(CatalogOption option) : Bindable
 {
     private bool _selected;
@@ -135,12 +170,17 @@ public sealed class StepItem(string title) : Bindable
 public delegate Task<ServiceReply> ServiceSender(string command, JsonObject? args, TimeSpan timeout);
 
 /// <summary>
-/// The registration form, in the same four steps as the phone app: details → filtering level → what else to
-/// block → summary and send. Only options a computer can enforce are offered. The request goes to the
-/// administrator; nothing on this PC changes until it is approved.
+/// The registration form of a computer: details → pictures and videos → which sites Chrome opens → what else to
+/// block → summary and send. Everything offered comes from the server's list for computers, and works in Chrome or in
+/// Windows. The request goes to the administrator; nothing on this PC changes until it is approved.
 /// </summary>
 public sealed class RegistrationViewModel : Bindable
 {
+    private const int DetailsStep = 0, LevelStep = 1, WebStep = 2, BlocksStep = 3, SummaryStep = 4;
+
+    // Asked as "how do videos play" and not as separate switches.
+    private const string VideoOff = "video_off", VideoOpen = "video_open";
+
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
     private readonly ServiceSender _send;
     private Catalog? _catalog;
@@ -156,6 +196,8 @@ public sealed class RegistrationViewModel : Bindable
     private bool _catalogFailed;
     private int _prefillLevel = 1;
     private HashSet<string> _prefillOptions = [];
+    private string _prefillWeb = string.Empty;
+    private IReadOnlyDictionary<string, bool> _prefillDesktop = new Dictionary<string, bool>();
 
     public RegistrationViewModel(ServiceSender? send = null)
     {
@@ -163,9 +205,10 @@ public sealed class RegistrationViewModel : Bindable
         NextCommand = new RelayCommand(NextAsync, () => !Busy && CatalogReady);
         BackCommand = new RelayCommand(() => { Back(); return Task.CompletedTask; }, () => !Busy);
         RetryCommand = new RelayCommand(LoadCatalogAsync, () => !Loading);
-        EditDetailsCommand = new RelayCommand(() => { Step = 0; return Task.CompletedTask; });
-        EditLevelCommand = new RelayCommand(() => { Step = 1; return Task.CompletedTask; });
-        EditBlocksCommand = new RelayCommand(() => { Step = 2; return Task.CompletedTask; });
+        EditDetailsCommand = new RelayCommand(() => { Step = DetailsStep; return Task.CompletedTask; });
+        EditLevelCommand = new RelayCommand(() => { Step = LevelStep; return Task.CompletedTask; });
+        EditWebCommand = new RelayCommand(() => { Step = WebStep; return Task.CompletedTask; });
+        EditBlocksCommand = new RelayCommand(() => { Step = BlocksStep; return Task.CompletedTask; });
         Refresh();
     }
 
@@ -180,11 +223,16 @@ public sealed class RegistrationViewModel : Bindable
     public RelayCommand RetryCommand { get; }
     public RelayCommand EditDetailsCommand { get; }
     public RelayCommand EditLevelCommand { get; }
+    public RelayCommand EditWebCommand { get; }
     public RelayCommand EditBlocksCommand { get; }
 
     public ObservableCollection<StepItem> Steps { get; } =
-        [new("פרטים"), new("רמת סינון"), new("חסימות"), new("שליחה")];
+        [new("פרטים"), new("תמונות"), new("אתרים"), new("חסימות"), new("שליחה")];
     public ObservableCollection<LevelItem> Levels { get; } = [];
+    public ObservableCollection<ChoiceItem> Video { get; } = [];
+    public ObservableCollection<ChoiceItem> WebLevels { get; } = [];
+    public ObservableCollection<SettingItem> ChromeSettings { get; } = [];
+    public ObservableCollection<SettingItem> WindowsSettings { get; } = [];
     public ObservableCollection<OptionItem> Popular { get; } = [];
     public ObservableCollection<CategoryItem> Categories { get; } = [];
     public ObservableCollection<string> SelectedTitles { get; } = [];
@@ -208,11 +256,16 @@ public sealed class RegistrationViewModel : Bindable
         }
     }
 
-    public bool IsDetails => Step == 0;
-    public bool IsLevel => Step == 1 && CatalogReady;
-    public bool IsBlocks => Step == 2 && CatalogReady;
-    public bool IsSummary => Step == 3 && CatalogReady;
-    public bool ShowCatalogWait => Step is 1 or 2 or 3 && !CatalogReady;
+    public bool IsDetails => Step == DetailsStep;
+    public bool IsLevel => Step == LevelStep && CatalogReady;
+    public bool IsWeb => Step == WebStep && CatalogReady;
+    public bool IsBlocks => Step == BlocksStep && CatalogReady;
+    public bool IsSummary => Step == SummaryStep && CatalogReady;
+    public bool ShowCatalogWait => Step > DetailsStep && !CatalogReady;
+    public bool HasVideo => Video.Count > 0;
+    public bool HasWeb => WebLevels.Count > 0;
+    public bool HasChromeSettings => ChromeSettings.Count > 0;
+    public bool HasWindowsSettings => WindowsSettings.Count > 0;
     public bool ShowPrevious => Step > 0;
     public string NextLabel => Step == Steps.Count - 1 ? "שליחת הבקשה" : "המשך";
 
@@ -250,6 +303,8 @@ public sealed class RegistrationViewModel : Bindable
 
     public LevelItem? SelectedLevel => Levels.FirstOrDefault(l => l.IsSelected);
     public string LevelSummary => SelectedLevel is { } l ? $"{l.Title} — {l.Summary}" : "—";
+    public string VideoSummary => Video.FirstOrDefault(v => v.IsSelected) is { } v ? "סרטונים: " + v.Title : string.Empty;
+    public string WebSummary => WebLevels.FirstOrDefault(w => w.IsSelected) is { } w ? w.Title + (w.HasSummary ? " — " + w.Summary : "") : "—";
     public bool HasNoBlocks => SelectedTitles.Count == 0;
     public bool HasEmail => Email.Trim().Length > 0;
     public bool HasNote => Note.Trim().Length > 0;
@@ -265,11 +320,14 @@ public sealed class RegistrationViewModel : Bindable
         Note = info.Note;
         _prefillLevel = info.Level;
         _prefillOptions = [.. info.Options];
-        if (_catalog is not null)
+        _prefillWeb = info.WebLevel;
+        _prefillDesktop = info.Desktop;
+        if (_catalog is { } catalog)
         {
-            Apply(_catalog);
+            _catalog = null;        // the answers of the earlier request replace what is marked now
+            Apply(catalog);
         }
-        Step = 0;
+        Step = DetailsStep;
     }
 
     public async Task LoadCatalogAsync()
@@ -306,10 +364,13 @@ public sealed class RegistrationViewModel : Bindable
     public void Apply(Catalog catalog)
     {
         ArgumentNullException.ThrowIfNull(catalog);
-        var selectedLevel = SelectedLevel?.Level ?? _prefillLevel;
-        var selected = Categories.SelectMany(c => c.Options).Where(o => o.IsSelected).Select(o => o.Id).ToHashSet(StringComparer.Ordinal);
-        selected.UnionWith(_prefillOptions);
-        _prefillOptions = [];
+        // A list that arrives again keeps what the customer already marked.
+        var again = _catalog is not null;
+        var selectedLevel = again && SelectedLevel is { } level ? level.Level : _prefillLevel;
+        var selected = again ? SelectedOptions().ToHashSet(StringComparer.Ordinal) : _prefillOptions;
+        var web = again ? SelectedWeb : _prefillWeb;
+        var desktop = again ? DesktopChoices() : _prefillDesktop;
+        var video = selected.Contains(VideoOff) ? "block" : desktop.GetValueOrDefault(VideoOpen) ? "allow" : "filter";
         _catalog = catalog;
 
         Levels.Clear();
@@ -331,7 +392,18 @@ public sealed class RegistrationViewModel : Bindable
             Levels[0].IsSelected = true;
         }
 
-        var options = catalog.ForPc.Select(o => new OptionItem(o) { IsSelected = selected.Contains(o.Id) }).ToList();
+        Fill(Video, catalog.Video, video, nameof(VideoSummary));
+        Fill(WebLevels, catalog.WebLevels, web, nameof(WebSummary));
+        ChromeSettings.Clear();
+        WindowsSettings.Clear();
+        foreach (var s in catalog.Settings.Where(s => s.Id != VideoOpen || !HasVideo))
+        {
+            var item = new SettingItem(s, desktop.TryGetValue(s.Id, out var on) ? on : s.Default);
+            item.PropertyChanged += (_, _) => UpdateSelectedTitles();
+            (s.Group == "windows" ? WindowsSettings : ChromeSettings).Add(item);
+        }
+
+        var options = catalog.ForPc.Where(o => o.Id != VideoOff || !HasVideo).Select(o => new OptionItem(o) { IsSelected = selected.Contains(o.Id) }).ToList();
         foreach (var o in options)
         {
             o.SelectionChanged += (_, _) => UpdateSelectedTitles();
@@ -354,36 +426,107 @@ public sealed class RegistrationViewModel : Bindable
         Refresh();
     }
 
-    /// <summary>The titles of chosen options (for the summary and the waiting screen).</summary>
-    public IReadOnlyList<string> TitlesOf(IEnumerable<string> ids)
+    private void Fill(ObservableCollection<ChoiceItem> items, IReadOnlyList<CatalogChoice> choices, string selected, string summary)
     {
-        ArgumentNullException.ThrowIfNull(ids);
-        var byId = _catalog?.Options.ToDictionary(o => o.Id, o => o.Title, StringComparer.Ordinal) ?? [];
-        return ids.Select(id => byId.TryGetValue(id, out var t) ? t : id).ToList();
+        items.Clear();
+        foreach (var c in choices)
+        {
+            var item = new ChoiceItem(c) { IsSelected = c.Id == selected };
+            item.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(ChoiceItem.IsSelected))
+                {
+                    Changed(summary);
+                }
+            };
+            items.Add(item);
+        }
+        if (items.Count > 0 && items.All(i => !i.IsSelected))
+        {
+            items[0].IsSelected = true;
+        }
+    }
+
+    /// <summary>The titles of what a registration asked to block (for the waiting screen).</summary>
+    public IReadOnlyList<string> TitlesOf(RegistrationInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        var options = _catalog?.Options.ToDictionary(o => o.Id, o => o.Title, StringComparer.Ordinal) ?? [];
+        return
+        [
+            .. info.Options.Where(id => id != VideoOff || !HasVideo).Select(id => options.TryGetValue(id, out var t) ? t : id),
+            .. (_catalog?.Settings ?? []).Where(s => s.Id != VideoOpen && info.Desktop.GetValueOrDefault(s.Id)).Select(s => s.Title),
+        ];
     }
 
     public string LevelName(int level) => _catalog?.Levels.FirstOrDefault(l => l.Level == level)?.Name ?? level.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    /// <summary>What a registration asked for besides the picture level: the sites and the videos (for the waiting screen).</summary>
+    public IReadOnlyList<string> ChoicesOf(RegistrationInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        var video = info.Options.Contains(VideoOff) ? "block" : info.Desktop.GetValueOrDefault(VideoOpen) ? "allow" : "filter";
+        var list = new List<string>();
+        if (_catalog?.WebLevels.FirstOrDefault(w => w.Id == info.WebLevel) is { } web)
+        {
+            list.Add("אתרים: " + web.Title);
+        }
+        if (_catalog?.Video.FirstOrDefault(v => v.Id == video) is { } how)
+        {
+            list.Add("סרטונים: " + how.Title);
+        }
+        return list;
+    }
+
+    private string SelectedWeb => WebLevels.FirstOrDefault(w => w.IsSelected)?.Id ?? string.Empty;
+
+    private string SelectedVideo => Video.FirstOrDefault(v => v.IsSelected)?.Id ?? "filter";
+
+    private List<string> SelectedOptions()
+    {
+        var list = Categories.SelectMany(c => c.Options).Where(o => o.IsSelected).Select(o => o.Id).Distinct(StringComparer.Ordinal).ToList();
+        if (HasVideo && SelectedVideo == "block")
+        {
+            list.Add(VideoOff);
+        }
+        return list;
+    }
+
+    /// <summary>The switches that differ from the server's default.</summary>
+    private Dictionary<string, bool> DesktopChoices()
+    {
+        var d = ChromeSettings.Concat(WindowsSettings).Where(s => s.IsOn != s.Default)
+            .ToDictionary(s => s.Id, s => s.IsOn, StringComparer.Ordinal);
+        if (HasVideo && SelectedVideo == "allow")
+        {
+            d[VideoOpen] = true;
+        }
+        return d;
+    }
+
     private RegistrationForm Form() => new(Name.Trim(), Phone.Trim(), Email.Trim(), SelectedLevel?.Level ?? 0,
-        Categories.SelectMany(c => c.Options).Where(o => o.IsSelected).Select(o => o.Id).Distinct(StringComparer.Ordinal).ToList(),
-        Note.Trim(), DeviceName.Trim());
+        SelectedOptions(), Note.Trim(), DeviceName.Trim())
+    {
+        WebLevel = SelectedWeb,
+        Desktop = DesktopChoices(),
+    };
 
     private async Task NextAsync()
     {
         Error = string.Empty;
-        if (Step == 0 && Form() is { } details && (details with { Level = 1 }).Problem() is { } problem)
+        if (Step == DetailsStep && Form() is { } details && (details with { Level = 1 }).Problem() is { } problem)
         {
             Error = problem;
             return;
         }
-        if (Step == 1 && SelectedLevel is null)
+        if (Step == LevelStep && SelectedLevel is null)
         {
             Error = "נא לבחור רמת סינון.";
             return;
         }
-        if (Step < Steps.Count - 1)
+        if (Step < SummaryStep)
         {
-            Step++;
+            Step += Skips(Step + 1) ? 2 : 1;
             return;
         }
         await SubmitAsync();
@@ -391,13 +534,16 @@ public sealed class RegistrationViewModel : Bindable
 
     private void Back()
     {
-        if (Step == 0)
+        if (Step == DetailsStep)
         {
             Left?.Invoke(this, EventArgs.Empty);
             return;
         }
-        Step--;
+        Step -= Skips(Step - 1) ? 2 : 1;
     }
+
+    /// <summary>A server without browsing levels: nothing to ask in that step.</summary>
+    private bool Skips(int step) => step == WebStep && CatalogReady && !HasWeb;
 
     private async Task SubmitAsync()
     {
@@ -417,6 +563,8 @@ public sealed class RegistrationViewModel : Bindable
                 ["email"] = form.Email,
                 ["level"] = form.Level,
                 ["options"] = new JsonArray([.. form.Options.Select(o => (JsonNode)o)]),
+                ["webLevel"] = form.WebLevel,
+                ["desktop"] = new JsonObject(form.Desktop.Select(d => KeyValuePair.Create(d.Key, (JsonNode?)JsonValue.Create(d.Value)))),
                 ["note"] = form.Note,
                 ["deviceName"] = form.DeviceName,
             };
@@ -446,6 +594,10 @@ public sealed class RegistrationViewModel : Bindable
         {
             SelectedTitles.Add(o.Title);
         }
+        foreach (var s in ChromeSettings.Concat(WindowsSettings).Where(s => s.IsOn))
+        {
+            SelectedTitles.Add(s.Title);
+        }
         Changed(nameof(HasNoBlocks));
     }
 
@@ -458,9 +610,10 @@ public sealed class RegistrationViewModel : Bindable
         }
         foreach (var p in new[]
                  {
-                     nameof(IsDetails), nameof(IsLevel), nameof(IsBlocks), nameof(IsSummary), nameof(ShowCatalogWait),
+                     nameof(IsDetails), nameof(IsLevel), nameof(IsWeb), nameof(IsBlocks), nameof(IsSummary), nameof(ShowCatalogWait),
                      nameof(ShowPrevious), nameof(NextLabel), nameof(CatalogReady), nameof(LevelSummary), nameof(HasEmail),
-                     nameof(HasNote), nameof(DeviceNameShown),
+                     nameof(HasNote), nameof(DeviceNameShown), nameof(HasVideo), nameof(HasWeb), nameof(HasChromeSettings),
+                     nameof(HasWindowsSettings), nameof(VideoSummary), nameof(WebSummary),
                  })
         {
             Changed(p);

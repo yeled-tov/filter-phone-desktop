@@ -70,6 +70,8 @@ internal sealed class PendingRegistration
     public string Email { get; set; } = string.Empty;
     public int Level { get; set; }
     public List<string> Options { get; set; } = [];
+    public string WebLevel { get; set; } = string.Empty;
+    public Dictionary<string, bool> Desktop { get; set; } = [];
     public string Note { get; set; } = string.Empty;
     public DateTimeOffset SubmittedAt { get; set; }
     public DateTimeOffset? LastChecked { get; set; }

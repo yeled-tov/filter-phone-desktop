@@ -48,9 +48,12 @@
 ### לשונית Store listing
 - **Description** (תיאור) — להעתיק:
   ```
-  FilterPhone לכרום — סינון תמונות ישירות במחשב.
-  כל תמונה מוצגת מטושטשת עד שנבדקה, ותמונות של נשים מוסתרות. הבדיקה נעשית כולה במחשב עצמו:
-  שום תמונה וכתובת אתר לא נשלחות החוצה, ולכן זה מהיר ושומר על הפרטיות.
+  FilterPhone לכרום — סינון תמונות, סרטונים ואתרים.
+  תמונות נבדקות לפני שהן מוצגות, לפי רמת הסינון שנבחרה: כל תמונה של אישה מוסתרת, או רק תמונות לא צנועות.
+  סרטון מיטשטש כשמופיעה בו אישה, והקול ממשיך. אפשר לבחור אילו אתרים נפתחים.
+  איך זה עובד: כתובות התמונות שבדף נשלחות לשרת של FilterPhone, והוא מחזיר אם להציג אותן. תמונה שהשרת לא יכול
+  לבדוק נבדקת במחשב עצמו. סרטונים נבדקים רק במחשב. אם נבחרה רמת גלישה, נשלח גם שם האתר שנפתח.
+  הכתובות לא נשמרות בשרת ולא משמשות לשום דבר אחר.
   התוסף הוא חלק משירות הסינון FilterPhone למחשב, ומותקן ומנוהל על ידי תוכנת FilterPhone — אין צורך להתקין אותו ידנית.
   מידע ותמיכה: https://www.filterphone.com
   ```
@@ -64,15 +67,25 @@
 ### לשונית Privacy
 - **Single purpose description** — להעתיק:
   ```
-  Hides images of women on web pages, analysed on the computer itself, for users of the FilterPhone filtering service.
+  Filters web content for users of the FilterPhone filtering service: hides images and videos of women or immodest content, and opens only the websites allowed by the filtering level chosen for this computer.
   ```
 - **Permission justification** — לכל הרשאה להעתיק:
-  - **storage**: `Reads the settings that the FilterPhone program on this computer sets (pause, video blocking).`
+  - **storage**: `Reads the settings that the FilterPhone program on this computer sets (filtering level, videos, browsing level, pause) and keeps the last settings.`
+  - **unlimitedStorage**: `Keeps the results of images that were already checked, so that a page opened again shows its images at once.`
   - **offscreen**: `Runs the on-device image recognition models in a background document, so pages stay fast.`
-  - **Host permission** (`<all_urls>`): `Checks the images on every page the user opens: the image is fetched and analysed on the computer; nothing is sent anywhere.`
+  - **alarms**: `Checks once a minute whether the filtering settings of this computer were changed in the FilterPhone dashboard.`
+  - **scripting**: `Starts the filter in tabs that were already open when the extension was installed or updated.`
+  - **tabs**: `Shows the block page in a tab whose site is not allowed by the chosen filtering level, and applies changed settings to open tabs.`
+  - **Host permission** (`<all_urls>`): `The filter has to check the images and videos of every page the user opens, before they are shown. Image addresses are sent to the FilterPhone server, which returns whether to show the image; images it cannot check are analysed on the computer.`
 - **Are you using remote code?** ← **No, I am not using remote code**.
-- **Data usage**: **לא** מסמנים אף סוג מידע (התוסף לא אוסף כלום), ומסמנים את **שלוש** תיבות ההצהרה למטה.
-- **Privacy policy URL**: `https://www.filterphone.com/privacy`
+- **Data usage** — מסמנים **שני** סוגים:
+  - **Website content** (כתובות התמונות שבדף)
+  - **Web history** (שם האתר שנפתח, כשנבחרה רמת גלישה)
+
+  את כל השאר לא מסמנים. למטה מסמנים את **שלוש** תיבות ההצהרה (לא מוכרים את המידע, לא משתמשים בו למטרה אחרת, ולא
+  לבדיקת אשראי).
+- **Privacy policy URL**: `https://www.filterphone.com/privacy` — לפני השליחה צריך להוסיף לדף הזה את הקטע שב
+  "נוסח לדף הפרטיות" למטה. גוגל בודקת שהדף מתאר את מה שהתוסף שולח.
 - **Save draft**.
 
 ### לשונית Distribution
@@ -87,3 +100,24 @@
 3. **תשלח לי את הקישור לתוסף** (מופיע בדף התוסף, נראה כמו
    `https://chromewebstore.google.com/detail/.../<32 אותיות>`). לפי הקישור הזה אני מחבר את תוכנת FilterPhone
    שתתקין את הסינון לבד אצל הלקוחות ותסיר אותו בהסרת ההתקנה.
+
+---
+
+## עדכון גרסה (התוסף כבר בחנות)
+
+1. https://chrome.google.com/webstore/devconsole ← לוחצים על **FilterPhone**.
+2. לשונית **Package** ← **Upload new package** ← בוחרים את `filterphone-chrome.zip`.
+3. **Store listing** ← מחליפים את התיאור בנוסח שלמעלה.
+4. **Privacy** ← מחליפים את ה-Single purpose, ממלאים הסבר לכל הרשאה (יש חדשות), ומסמנים את שני סוגי המידע.
+5. **Save draft** ← **Submit for review**. במחשבים של הלקוחות התוסף מתעדכן לבד אחרי האישור, בדרך כלל תוך כמה שעות.
+
+## נוסח לדף הפרטיות (`https://www.filterphone.com/privacy`)
+
+```
+סינון למחשב — התוסף FilterPhone בכרום
+כדי לסנן תמונות, התוסף שולח לשרת של FilterPhone את כתובות התמונות שבדפים שנפתחים. השרת מוריד את התמונה, בודק אם
+להציג אותה לפי רמת הסינון ומחזיר תשובה. אם נבחרה רמת גלישה, נשלח גם שם האתר שנפתח (בלי כתובת הדף ובלי תוכנו),
+וכך גם לסינון האתרים (DNS). כתובות התמונות אינן נשמרות: בשרת נשמרת ליממה רק תוצאת הבדיקה, תחת קוד שאי אפשר לשחזר
+ממנו את הכתובת ובלי קשר למשתמש. תמונות שהשרת לא יכול לבדוק, וכל הסרטונים, נבדקים במחשב עצמו ולא נשלחים.
+המידע משמש רק לסינון. הוא לא נמכר, לא מועבר לאחרים ולא משמש לפרסום.
+```

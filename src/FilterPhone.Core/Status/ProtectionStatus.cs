@@ -103,6 +103,8 @@ public sealed record RegistrationInfo
     public string Email { get; init; } = string.Empty;
     public int Level { get; init; }
     public IReadOnlyList<string> Options { get; init; } = [];
+    public string WebLevel { get; init; } = string.Empty;
+    public IReadOnlyDictionary<string, bool> Desktop { get; init; } = new Dictionary<string, bool>();
     public string Note { get; init; } = string.Empty;
     public DateTimeOffset SubmittedAt { get; init; }
     public DateTimeOffset? LastChecked { get; init; }

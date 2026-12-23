@@ -11,7 +11,7 @@ of the weights multiplied by it, which changes nothing in the result. The factor
 every channel on 96 photos (siglip_ranges.npz). The second step of the MLP in layers 0, 5 and 10, and the pooling
 head, stay in full precision.
 
-Versions: onnx 1.24.0, onnxruntime 1.32.0 (requirements in training/README.md).
+Versions: onnx 1.24.0, onnxruntime 1.32.0 (training/requirements.txt).
 """
 
 import glob

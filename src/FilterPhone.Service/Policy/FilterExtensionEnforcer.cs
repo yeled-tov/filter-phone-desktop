@@ -1,4 +1,5 @@
 using FilterPhone.Core;
+using FilterPhone.Core.Api;
 using FilterPhone.Core.Policy;
 using FilterPhone.Service.Infrastructure;
 using Microsoft.Extensions.Logging;
@@ -9,7 +10,7 @@ namespace FilterPhone.Service.Policy;
 
 /// <summary>
 /// The picture filter: FilterPhone's own Chrome extension (extension/ in this repository), installed by
-/// Chrome policy from the Chrome Web Store, which checks every picture on this computer. Chrome shows it as
+/// Chrome policy from the Chrome Web Store, which filters pictures, videos and sites. Chrome shows it as
 /// installed by the organization, and a force-installed extension cannot be turned off or removed by the user.
 /// While the dashboard pauses protection the extension stays installed (no 150 MB re-download) and is told to
 /// stand down through its managed settings ("paused").
@@ -26,9 +27,10 @@ internal static class FilterExtensionEnforcer
     public static bool Available => ExtensionId.Length > 0;
 
     /// <summary>Installs (or keeps) the extension and sets its managed settings. Returns true when something changed.</summary>
-    public static bool Apply(MachineState state, bool paused, ILogger log)
+    public static bool Apply(MachineState state, bool paused, ChromeFilter filter, ILogger log)
     {
         ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(log);
         if (!Available)
         {
@@ -51,6 +53,31 @@ internal static class FilterExtensionEnforcer
             policy.SetValue("paused", want, RegistryValueKind.DWord);
             log.LogInformation("Picture filter in Chrome: {State}", paused ? "paused" : "on");
             changed = true;
+        }
+        if (SetFilter(policy, filter))
+        {
+            log.LogInformation("Picture filter in Chrome: {Filter}", filter);
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>The dashboard's settings, in the extension's own names (extension/schema.json).</summary>
+    private static bool SetFilter(RegistryKey policy, ChromeFilter filter)
+    {
+        var changed = false;
+        if (filter.Level is { } level && policy.GetValue("level") as int? != level)
+        {
+            policy.SetValue("level", level, RegistryValueKind.DWord);
+            changed = true;
+        }
+        foreach (var (name, value) in filter.Text)
+        {
+            if (policy.GetValue(name) as string != value)
+            {
+                policy.SetValue(name, value, RegistryValueKind.String);
+                changed = true;
+            }
         }
         return changed;
     }

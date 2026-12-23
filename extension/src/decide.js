@@ -2,7 +2,7 @@
 // blob:, data:, the server is busy or unreachable) and for video frames. The server's own order:
 //
 // 1. Too small to show anyone (shorter side under 24 px, as on the server): an icon, clean.
-// 2. The server's own model on the whole picture: SigLIP2 base/32 (4-bit weights) with the server's linear heads
+// 2. The server's own model on the whole picture: SigLIP2 base/32 (8-bit) with the server's linear heads
 //    (heads.json, taken from the server at build time), the same input and thresholds. Nudity: blocked at every
 //    level. A woman: level 1 blocks, level 2 blocks immodest dress and paints the face otherwise, level 3 shows.
 // 3. In between (about a fifth of the photos) the faces decide: YuNet finds them; our small gender model

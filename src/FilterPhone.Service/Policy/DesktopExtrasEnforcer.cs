@@ -16,8 +16,11 @@ namespace FilterPhone.Service.Policy;
 /// </summary>
 internal static class DesktopExtrasEnforcer
 {
-    /// <summary>Makes the registry match the dashboard's current choices. Cheap and idempotent; run each tick.</summary>
-    public static void Apply(MachineState state, ILogger log)
+    /// <summary>
+    /// Makes the registry match the dashboard's current choices. Cheap and idempotent; run each tick. Returns true when
+    /// something changed.
+    /// </summary>
+    public static bool Apply(MachineState state, ILogger log)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(log);
@@ -34,6 +37,7 @@ internal static class DesktopExtrasEnforcer
         {
             state.Save();
         }
+        return changed;
     }
 
     /// <summary>

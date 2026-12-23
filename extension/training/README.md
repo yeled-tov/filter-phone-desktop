@@ -2,37 +2,35 @@
 
 ## The whole picture first: the server's model
 
-The Chrome component decides as the FilterPhone server does (level 1), on the computer itself:
+The extension asks the FilterPhone server about a picture by its address. A picture the server cannot fetch (it needs a
+sign-in, or exists only inside the page), and every picture while the server does not answer, is checked on the
+computer itself. Then it decides as the server does:
 
-1. **The server's model** looks at the whole picture: SigLIP2 base/32 at 256 x 256, the vision part with
-   4-bit weights (onnx-community, `vision_model_q4.onnx`, 67 MB), and the server's own linear head and
-   thresholds (`server/filterphone/engine/heads.json` in the backend, copied into the build — not into this
-   public repository; `../build.mjs`). The same input as the server (stretched to a square; banners also in
-   up to 3 squares). It sees women also without a visible face: from behind, far away, face covered.
+1. **The server's model** looks at the whole picture: SigLIP2 base/32 at 256 x 256, the vision part, made 8-bit by
+   `siglip_int8.py` from the same full-precision file the server runs (144 MB), and the server's own linear heads and
+   thresholds (`server/filterphone/engine/heads.json` in the backend, copied into the build — not into this public
+   repository; `../build.mjs`). The same input as the server (stretched to a square; banners also in up to 3
+   squares). It sees women also without a visible face: from behind, far away, face covered.
    P(woman) >= `female_strict` blocks, < `female_check` is clean.
 2. In between (about a fifth of the photos) **the faces decide**, with the face models below. No face found:
    P(woman) >= `female` blocks, as on the server.
 
-Measured (`server_scores.py`, `faces_cache.py`, `server_order.py`) on 3,086 held-out Open Images photos
-(`oi_photos.py`: 973 with a woman, 981 with people but no woman, 1,121 without people — independent of the
+What the order gives, measured (`server_scores.py`, `faces_cache.py`, `server_order.py`) on 3,086 held-out Open Images
+photos (`oi_photos.py`: 973 with a woman, 981 with people but no woman, 1,121 without people — independent of the
 server's training, which used COCO) and on the 360 COCO photos below:
 
 | | Open Images: with a woman blocked | only men, blocked | no people, blocked | COCO: woman / men / none |
 |---|---|---|---|---|
-| faces only (before) | 72.6% | 9.2% | 0.7% | 79.2% / 5.0% / 1.7% |
-| **the extension (server order, 4-bit model)** | **88.6%** | 15.9% | 1.1% | **99.2%** / 16.7% / 0.8% |
-| the server's model at full precision, same order | 89.1% | 14.8% | 1.4% | 99.2% / 10.0% / 1.7% |
+| faces only | 72.6% | 9.2% | 0.7% | 79.2% / 5.0% / 1.7% |
+| **the server's model at full precision, server order** | **89.1%** | 14.8% | 1.4% | **99.2%** / 10.0% / 1.7% |
 
-The 4-bit model changes the female score by 0.035 on average; plain int8 quantisation (activations too) was
-unusable (0.20 on average: women's photos at 0.6 fell from 97.5% to 57.5%) and 8-bit weights, though exact,
-run 2.7 times slower in Chrome. In Chrome itself (all 360 COCO photos through the built extension) the
-results are the same: 98.3% / 16.7% / 0.8%, scores within 0.011 of the Python reference.
+8-bit against full precision: plain 8-bit quantisation ruins this model (the female score moves by 0.20 on average).
+With the channels balanced first (SmoothQuant), about 3% of the photos change zone (woman / unsure / clean) and none
+went from "woman" to "clean" or back; the 4-bit file used before changed 6.4%.
 
-Speed in Chrome (WASM, 4 threads, a 4-core cloud machine): ~220 ms for one picture alone, ~115-140 ms per
-picture when several are scored in one batch; the extension prepares up to 8 pictures at once and batches
-them: 360 photos in 64 s (177 ms per photo, faces included). On a computer with a real GPU the extension
-also tries WebGPU once at start, and moves the model there only if the GPU gives the same embeddings as the
-CPU on a check batch and is faster (`tests/gpu.test.mjs` checks this path on an emulated GPU).
+Speed in Chrome, CPU only (WASM; there is no GPU path, so every computer behaves the same): ~90 ms per picture with 3
+threads and ~227 ms with a single thread (the 4-bit file: ~350 ms). `npm run test:e2e` prints the time of a page of new
+photos without any server.
 
 A small whole-picture model of our own (MobileNetV4, distilled from the server's scores on 35,000 Open Images
 photos) reached only AUC 0.86 for "a woman in the picture" (the server's model: 0.96) and, as a shortcut for

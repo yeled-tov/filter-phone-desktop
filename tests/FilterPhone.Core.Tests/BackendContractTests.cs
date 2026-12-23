@@ -88,6 +88,10 @@ public sealed class BackendContractTests : IDisposable
         var template = (await raw.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("windows").GetProperty("dns").GetProperty("template").GetString();
         Assert.Contains($"/dns-query/{r.DeviceId}-", template, StringComparison.Ordinal);
         Assert.True(Network.SecureDns.IsValidTemplate(template, new Uri("https://api.filterphone.com")), template);
+
+        // What the extension in Chrome enforces (its server is refused here for the same reason as the DNS address).
+        Assert.InRange(hb.Controls.Chrome!.Level!.Value, 1, 3);
+        Assert.Equal(["googleImages", "images", "shorts", "video", "web"], hb.Controls.Chrome.Text.Keys.Order());
     }
 
     [Fact]
@@ -168,9 +172,18 @@ public sealed class BackendContractTests : IDisposable
     {
         var catalog = await _client.GetCatalogAsync(default);
         Assert.Equal([1, 2, 3], catalog.Levels.Select(l => l.Level));
-        var option = catalog.ForPc.First(o => o.Popular);
+        var option = catalog.ForPc.First(o => o.Popular && o.Id != "video_off");
 
-        var reg = await _client.RegisterAsync(new RegistrationForm("בדיקת הרשמה", "050-7654321", "", 2, [option.Id], "", "מחשב בדיקה"), Uid(), default);
+        Assert.Contains("clean", catalog.WebLevels.Select(w => w.Id));
+        Assert.Equal(["allow", "block", "filter"], catalog.Video.Select(v => v.Id).Order());
+        Assert.Contains("block_downloads", catalog.Settings.Select(s => s.Id));
+
+        var form = new RegistrationForm("בדיקת הרשמה", "050-7654321", "", 2, [option.Id], "", "מחשב בדיקה")
+        {
+            WebLevel = "clean",
+            Desktop = new Dictionary<string, bool> { ["video_open"] = true, ["block_downloads"] = true },
+        };
+        var reg = await _client.RegisterAsync(form, Uid(), default);
         Assert.Equal("pending", reg.Status);
         Assert.Equal("pending", (await _client.GetDeviceAsync(reg.Token, default)).Status);
 
@@ -184,6 +197,14 @@ public sealed class BackendContractTests : IDisposable
 
         var device = await _client.GetDeviceAsync(reg.Token, default);
         Assert.True(device.IsActive);
+        var hb = await _client.HeartbeatAsync(reg.Token, new HeartbeatReport
+        {
+            AppVersion = ProductConfig.Version,
+            DeviceUid = Uid(),
+            Windows = new WindowsReport("Connecting", "Professional", "22631", null, new Dictionary<string, string>()),
+        }, default);
+        Assert.Equal(("clean", "allow"), (hb.Controls!.Chrome!.Text["web"], hb.Controls.Chrome.Text["video"]));   // as chosen in the form
+        Assert.True(hb.Controls.Extra("block_downloads"));
     }
 
     [Fact]

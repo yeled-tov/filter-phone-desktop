@@ -228,6 +228,34 @@ public class ApiClientTests
     }
 
     [Fact]
+    public async Task Heartbeat_reads_the_settings_of_the_extension_in_chrome()
+    {
+        const string token = "7-0123456789abcdefABCDEF";
+        async Task<ChromeFilter?> Read(string chrome)
+        {
+            var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
+                "{\"status\": \"active\", \"interval_s\": 900, \"windows\": {\"chrome_only\": true" + chrome + "}}"));
+            using var client = new FilterPhoneApiClient(Base, handler);
+            var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef" }, default);
+            Assert.DoesNotContain(token, r.ToString(), StringComparison.Ordinal);
+            return r.Controls!.Chrome;
+        }
+
+        Assert.Null(await Read(""));                              // an older server
+        var all = await Read(", \"chrome\": {\"server\": \"https://" + Base.Host + "\", \"token\": \"" + token + "\", \"level\": 2, " +
+            "\"images\": \"filter\", \"video\": \"allow\", \"web\": \"clean\", \"shorts\": \"block\", \"googleImages\": \"block\"}");
+        Assert.Equal(2, all!.Level);
+        Assert.Equal(ChromeFilter.TextNames.Order(), all.Text.Keys.Order());
+        Assert.Equal(("https://" + Base.Host, token, "allow", "clean"), (all.Text["server"], all.Text["token"], all.Text["video"], all.Text["web"]));
+
+        // What is not known is left out, and picture addresses never go to another server.
+        var bad = await Read(", \"chrome\": {\"server\": \"https://other.example\", \"token\": \"" + token + "\", \"level\": 9, " +
+            "\"video\": \"off\", \"web\": 3, \"images\": \"hide\"}");
+        Assert.Null(bad!.Level);
+        Assert.Equal(["images"], bad.Text.Keys);
+    }
+
+    [Fact]
     public async Task Heartbeat_reads_a_dashboard_pause_and_its_end_time()
     {
         var until = DateTimeOffset.UtcNow.AddMinutes(30).ToUnixTimeSeconds();
