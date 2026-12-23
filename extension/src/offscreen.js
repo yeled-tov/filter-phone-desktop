@@ -1,489 +1,553 @@
-// The on-device image filter. Runs in the extension's offscreen document: images are fetched with the
-// extension's host permission and checked in the server's order (decide.js): the server's own SigLIP2 model with
-// its heads looks at the whole picture (a woman — also without a visible face?), and only when it is unsure the
-// faces decide (YuNet, our small gender model, the ViT as second opinion). Nothing leaves the computer.
-// Requests are de-duplicated, cached and served visible-first; several pictures are prepared at once and the
-// server's model scores them in one batch (about half the time per picture).
+// The picture desk of the extension: one hidden document that answers every page. For each picture address:
+//
+//   1. seen before (memory, kept on disk between restarts) — answered at once;
+//   2. a public web address — the FilterPhone server is asked (the same engine as the phones; many pictures in
+//      one request, every answer arrives as soon as it is ready), while the page downloads the picture itself;
+//   3. the server could not check it, or did not answer within HEDGE_MS — this computer checks it too
+//      (checker.js, in a worker), and the first answer counts.
+//
+// Only addresses are sent, never the picture, the page's address or anything about the person. Without a server
+// (or while it does not answer) everything is checked on this computer.
 
-import * as ort from "./lib/ort.bundle.min.mjs";
-import { INPUT, decode, inputSize, toYunetInput } from "./yunet.js";
-import {
-  SETTINGS, countedFaces, faceCrop, femaleProbabilities, femaleScore, firstOpinion, letterbox, parseHeads,
-  pictureOpinion, pictureViews, toClassifierInput, verdict, withoutFaces,
-} from "./decide.js";
+import { Breaker, JsonLines, publicPicture, svgHasPhoto, urlKey } from "./shared.js";
 
-ort.env.wasm.wasmPaths = chrome.runtime.getURL("lib/");
-// One core is always left free for the page and the rest of the computer (a dual-core PC gets one thread).
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1;
+const BATCH = 32; // addresses per request
+const REQUESTS = 6; // requests at once
+const AHEAD = 16; // pictures further down the page that are asked about at once: they never hold what is on the screen
+const GATHER_MS = 8; // the pictures of one screen go out together
+const HEDGE_MS = 350;
+const REQUEST_MS = 9000;
+const LOCAL_AT_ONCE = 4; // pictures being downloaded and checked here at once
+const PAINT_WAIT_MS = 2500; // level 2: the server paints a woman precisely, this computer only her face — wait for it
+const LOAD_MS = 8000;
+const MEMORY = 30_000;
+const KEEP_MS = 7 * 86_400_000;
 
-const MAX_FACES = 8;
-const CACHE_SIZE = 4000;
-const WORKERS = 8; // pictures being fetched and prepared at once
-const MAX_BATCH = 8; // views per run of the server's model
-const BATCH_WAIT = 30; // ms the first waiting picture waits for others that are still loading
-const MAX_DECODE = 1024; // px, longer side: larger pictures are scaled down first, as on the server
+let settings = { level: 1, server: null };
+let headsVersion = "";
+const breaker = new Breaker();
+export const stats = {
+  asked: 0, remembered: 0, server: 0, local: 0, failed: 0, blocked: 0, painted: 0, serverMs: 0, localMs: 0,
+  requests: 0, requestErrors: 0, workerRestarts: 0, loadMs: 0, checkMs: 0,
+};
+const problems = []; // the last pictures nobody could read (memory only, for diagnostics)
 
-// CPU (WASM, multi-threaded) for every model: the tested path on every computer.
-function createSession(file) {
-  return ort.InferenceSession.create(chrome.runtime.getURL(`models/${file}`), {
-    executionProviders: ["wasm"],
-    graphOptimizationLevel: "all",
+// ------------------------------------------------------------------ what is already known
+
+const known = new Map(); // key -> { v, at } (insertion order = least recently used first)
+let disk = null;
+
+function openDisk() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("filterphone", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("verdicts");
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
   });
 }
 
-let lastRun = Promise.resolve();
-/**
- * One model run at a time: pictures are prepared concurrently, but ONNX Runtime Web runs are not meant to overlap
- * (and they share the CPU threads anyway). Adds the run's own time to stats[key].
- */
-function run(session, feeds, fetches, key) {
-  const result = lastRun.then(async () => {
-    const t = performance.now();
-    try {
-      return await session.run(feeds, fetches);
-    } finally {
-      stats[key] += performance.now() - t;
+const loaded = (async () => {
+  disk = await openDisk();
+  const store = disk.transaction("verdicts").objectStore("verdicts");
+  const all = (request) => new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const [keys, values] = await Promise.all([all(store.getAllKeys()), all(store.getAll())]);
+  const now = Date.now();
+  const old = [];
+  keys.forEach((k, i) => {
+    if (now - values[i].at < KEEP_MS && keys.length - i <= MEMORY) {
+      known.set(k, values[i]);
+    } else {
+      old.push(k);
     }
   });
-  lastRun = result.catch(() => {});
-  return result;
-}
-
-async function loadHeads() {
-  const response = await fetch(chrome.runtime.getURL("models/heads.json"));
-  return parseHeads(await response.json());
-}
-
-const models = Promise.all([createSession("siglip.onnx"), loadHeads(), createSession("yunet.onnx"), createSession("gender.onnx")])
-  .then(([picture, heads, detector, classifier]) => ({ picture, heads, detector, classifier }));
-let headsVersion = null; // the server heads this build carries (diagnostics)
-models.then((m) => (headsVersion = m.heads.version)).catch(() => {});
-
-// ------------------------------------------------------------------ the server's model on the GPU, when it helps
-
-/** A software "GPU" (an emulation on the CPU) is never faster than the CPU path. */
-function softwareAdapter(adapter) {
-  const info = adapter.info ?? {};
-  const name = `${info.vendor ?? ""} ${info.architecture ?? ""} ${info.description ?? ""}`.toLowerCase();
-  return Boolean(info.isFallbackAdapter ?? adapter.isFallbackAdapter) || /swiftshader|llvmpipe|basic render|warp/.test(name);
-}
-
-/** A fixed check batch for the server's model: smooth patterns with some noise, the same on every computer. */
-function checkInput(views = 4) {
-  const size = SETTINGS.pictureSize;
-  const data = new Float32Array(views * 3 * size * size);
-  let seed = 12345;
-  for (let i = 0; i < data.length; i++) {
-    seed = (seed * 1103515245 + 12345) >>> 0;
-    const p = i % (size * size);
-    data[i] = 0.6 * Math.sin((p % size) / (7 + (i % 5)) + Math.floor(p / size) / 11) + 0.4 * (seed / 2 ** 32 - 0.5);
+  if (old.length > 0) {
+    const cleanup = disk.transaction("verdicts", "readwrite").objectStore("verdicts");
+    old.forEach((k) => cleanup.delete(k));
   }
-  return new ort.Tensor("float32", data, [views, 3, size, size]);
-}
+})().catch(() => {}); // no disk (private mode, full): memory only
 
-/** The same embeddings (cosine similarity of each view at least 0.999)? */
-function sameEmbeddings(a, b, views) {
-  const dim = a.length / views;
-  for (let v = 0; v < views; v++) {
-    let ab = 0;
-    let aa = 0;
-    let bb = 0;
-    for (let i = v * dim; i < (v + 1) * dim; i++) {
-      ab += a[i] * b[i];
-      aa += a[i] * a[i];
-      bb += b[i] * b[i];
-    }
-    if (!(ab / Math.sqrt(aa * bb) >= 0.999)) {
-      return false;
-    }
+let unsaved = [];
+function save() {
+  const list = unsaved;
+  unsaved = [];
+  try {
+    const store = disk?.transaction("verdicts", "readwrite").objectStore("verdicts");
+    list.forEach(([k, value]) => store?.put(value, k));
+  } catch {
+    // memory still has them
   }
-  return true;
 }
 
-// Tests only: a machine without a GPU checks this path on an emulated one (taken even when slower).
-const GPU_TEST = false;
-
-/**
- * Once at start: the server's model on the GPU (WebGPU) instead of the CPU, only when the computer has a real
- * GPU, the GPU gives the same embeddings as the CPU on the check batch, and it is faster. Otherwise (and after
- * any GPU error later) the CPU — the path every computer has.
- */
-async function tryGpu(m) {
-  const adapter = await navigator.gpu?.requestAdapter?.();
-  if (!adapter || (softwareAdapter(adapter) && !GPU_TEST)) {
+function remember(key, result) {
+  if (result.v === "fail") {
     return;
   }
-  const gpu = await ort.InferenceSession.create(chrome.runtime.getURL("models/siglip.onnx"), {
-    executionProviders: ["webgpu"],
-    graphOptimizationLevel: "all",
-  });
+  known.delete(key);
+  const value = { v: result.v, src: result.src, at: Date.now() };
+  known.set(key, value);
+  if (known.size > MEMORY) {
+    known.delete(known.keys().next().value);
+  }
+  if (!result.src) { // painted pictures are large: memory only
+    if (unsaved.length === 0) {
+      setTimeout(save, 1000);
+    }
+    unsaved.push([key, value]);
+  }
+}
+
+// ------------------------------------------------------------------ pictures being checked
+
+const pending = new Map(); // key -> { key, url, level, waiters: Map(port, Set(id)), visible, asked, local, timer }
+const toServer = [[], []]; // [visible, the rest]
+const toLocal = [[], []]; // [must: only this computer can, maybe: the server is slow]
+let gathering = null;
+let requests = 0;
+let ahead = 0;
+let running = 0;
+
+function ask(port, id, url, visible) {
+  stats.asked++;
+  const { level } = settings;
+  if (level <= 0) {
+    port.postMessage({ t: "res", id, v: "clean" });
+    return;
+  }
+  const key = `${level}:${url.length > 4000 ? url.length : ""}${urlKey(url)}`;
+  const hit = known.get(key);
+  if (hit) {
+    stats.remembered++;
+    known.delete(key);
+    known.set(key, hit);
+    port.postMessage({ t: "res", id, v: hit.v, src: hit.src });
+    return;
+  }
+  let entry = pending.get(key);
+  if (!entry) {
+    entry = { key, url, level, waiters: new Map(), visible: false, asked: false, local: "", timer: 0, since: performance.now() };
+    pending.set(key, entry);
+    if (settings.server && breaker.closed && publicPicture(url)) {
+      toServer[visible ? 0 : 1].push(entry);
+      sendSoon();
+    } else {
+      queueLocal(entry, "must");
+    }
+  } else if (visible && !entry.visible && !entry.asked && !entry.local) {
+    toServer[0].push(entry); // it was waiting with the pictures further down: now it is on the screen
+    sendSoon();
+  }
+  if (visible && !entry.visible) {
+    entry.visible = true;
+    if (entry.asked && !entry.local && performance.now() - entry.askedAt > HEDGE_MS) {
+      queueLocal(entry, "maybe");
+    }
+  }
+  if (!entry.waiters.has(port)) {
+    entry.waiters.set(port, new Set());
+  }
+  entry.waiters.get(port).add(id);
+}
+
+function leave(port, id) {
+  for (const entry of pending.values()) {
+    const ids = entry.waiters.get(port);
+    if (!ids) {
+      continue;
+    }
+    if (id === undefined) {
+      entry.waiters.delete(port);
+    } else if (ids.delete(id) && ids.size === 0) {
+      entry.waiters.delete(port);
+    }
+    if (entry.waiters.size === 0 && !entry.asked && entry.local !== "running") {
+      pending.delete(entry.key); // scrolled past, or the page was closed, before the check began
+    }
+  }
+}
+
+function settle(entry, result) {
+  if (pending.get(entry.key) !== entry) {
+    return; // the other side answered first
+  }
+  pending.delete(entry.key);
+  clearTimeout(entry.timer);
+  remember(entry.key, result);
+  stats.blocked += result.v === "blocked";
+  stats.painted += result.v === "paint";
+  stats.failed += result.v === "fail";
+  for (const [port, ids] of entry.waiters) {
+    for (const id of ids) {
+      post(port, { t: "res", id, v: result.v, src: result.src });
+    }
+  }
+}
+
+function post(port, message) {
   try {
-    const x = checkInput();
-    const timedRun = async (session) => {
-      const t = performance.now();
-      const out = await run(session, { pixel_values: x }, ["pooler_output"], "check");
-      return { emb: out.pooler_output.data, ms: performance.now() - t };
-    };
-    const cpu = await timedRun(m.picture);
-    await timedRun(gpu); // the first GPU run compiles its shaders
-    const g = await timedRun(gpu);
-    stats.gpuCheck = `cpu ${cpu.ms.toFixed(0)} ms, gpu ${g.ms.toFixed(0)} ms`;
-    if (sameEmbeddings(cpu.emb, g.emb, 4) && (g.ms < cpu.ms || GPU_TEST)) {
-      m.cpu = m.picture;
-      m.picture = gpu;
-      stats.device = "gpu";
+    port.postMessage(message);
+  } catch {
+    // the page is gone
+  }
+}
+
+// ------------------------------------------------------------------ the server
+
+const ANSWERS = { pass: "clean", block: "blocked", paint: "paint" };
+
+function nextOf(queue) {
+  while (queue.length > 0) {
+    const entry = queue.shift();
+    if (pending.get(entry.key) === entry && !entry.asked) {
+      entry.asked = true; // it may be in both queues
+      entry.askedAt = performance.now();
+      return entry;
+    }
+  }
+  return null;
+}
+
+function sendSoon() {
+  gathering ??= setTimeout(send, GATHER_MS);
+}
+
+function send() {
+  gathering = null;
+  while (requests < REQUESTS) {
+    const batch = [];
+    let entry;
+    while (batch.length < BATCH && (entry = nextOf(toServer[0]))) {
+      batch.push(entry);
+    }
+    while (batch.length < BATCH && ahead < AHEAD && (entry = nextOf(toServer[1]))) {
+      entry.ahead = true;
+      ahead++;
+      batch.push(entry);
+    }
+    if (batch.length === 0) {
       return;
     }
-    stats.gpuCheck += sameEmbeddings(cpu.emb, g.emb, 4) ? " (slower)" : " (different results)";
-  } catch (error) {
-    stats.gpuCheck = `failed: ${error?.message ?? error}`;
-  }
-  gpu.release().catch(() => {});
-}
-
-// The ViT is large (~90 MB) and rarely needed: loaded once the other models are up.
-let vitSession = null;
-function vit() {
-  vitSession ??= createSession("gender_vit_int8.onnx").catch((error) => {
-    vitSession = null; // try again next time
-    throw error;
-  });
-  return vitSession;
-}
-models
-  .then(async (m) => {
-    await vit();
-    await tryGpu(m);
-  })
-  .catch(() => {});
-
-function canvas(width, height = width) {
-  const ctx = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
-  // Pictures are scaled down a lot: smooth (area-like) resampling, as in training and on the server.
-  ctx.imageSmoothingQuality = "high";
-  return ctx;
-}
-
-const detectorCanvas = canvas(INPUT);
-const pictureCanvas = canvas(SETTINGS.pictureSize);
-const cropCanvases = new Map(); // size -> 2d context
-
-/** The picture (and, for a banner, its parts) as the server's model sees it: stretched to a square, on white. */
-function pictureInput(image) {
-  const size = SETTINGS.pictureSize;
-  const views = pictureViews(image.width, image.height);
-  const stride = 3 * size * size;
-  const data = new Float32Array(views.length * stride);
-  views.forEach((v, i) => {
-    pictureCanvas.fillStyle = "#fff"; // transparency on white, as the browser shows it (and the server reads it)
-    pictureCanvas.fillRect(0, 0, size, size);
-    pictureCanvas.drawImage(image.source, v.x, v.y, v.w, v.h, 0, 0, size, size);
-    toClassifierInput(pictureCanvas.getImageData(0, 0, size, size).data, size, data, i * stride);
-  });
-  return { data, views: views.length };
-}
-
-/** The face crops as one classifier batch at size x size. */
-function cropBatch(image, rects, size) {
-  let ctx = cropCanvases.get(size);
-  if (!ctx) {
-    ctx = canvas(size);
-    cropCanvases.set(size, ctx);
-  }
-  const stride = 3 * size * size;
-  const batch = new Float32Array(rects.length * stride);
-  rects.forEach((c, i) => {
-    ctx.clearRect(0, 0, size, size); // transparent images must not show the previous crop
-    ctx.drawImage(image.source, c.x, c.y, c.w, c.h, 0, 0, size, size);
-    toClassifierInput(ctx.getImageData(0, 0, size, size).data, size, batch, i * stride);
-  });
-  return new ort.Tensor("float32", batch, [rects.length, 3, size, size]);
-}
-
-async function loadImage(url) {
-  const response = await fetch(url, { credentials: "include", cache: "force-cache" });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-  const blob = await response.blob();
-  if (blob.type === "image/svg+xml") {
-    // createImageBitmap does not take SVG blobs: rasterise through an <img>.
-    const img = new Image();
-    const objectUrl = URL.createObjectURL(blob);
-    try {
-      img.src = objectUrl;
-      await img.decode();
-      return { source: img, width: img.naturalWidth, height: img.naturalHeight, close() {} };
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
-  }
-  let bitmap = await createImageBitmap(blob);
-  const scale = MAX_DECODE / Math.max(bitmap.width, bitmap.height);
-  if (scale < 1) {
-    const full = bitmap;
-    try {
-      bitmap = await createImageBitmap(full, {
-        resizeWidth: Math.max(1, Math.round(full.width * scale)),
-        resizeHeight: Math.max(1, Math.round(full.height * scale)),
-        resizeQuality: "high",
+    if (!settings.server || !breaker.closed) {
+      batch.forEach((e) => {
+        landed(e);
+        queueLocal(e, "must");
       });
-    } finally {
-      full.close();
+      continue;
     }
+    requests++;
+    request(batch).finally(() => {
+      requests--;
+      send();
+    });
   }
-  return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() };
 }
 
-// Running totals, for diagnostics ("fp:stats"): time per stage (ms) and how each picture was decided.
-export const stats = {
-  images: 0, load: 0, picture: 0, batches: 0, views: 0, detect: 0, classify: 0, second: 0, faces: 0, unsure: 0,
-  icon: 0, woman: 0, clean: 0, looked: 0, noFace: 0, check: 0, device: "cpu", gpuCheck: "",
-};
-
-// ------------------------------------------------------------------ the server's model, in batches
-
-const waiting = []; // pictures waiting for the model: { data, views, since, resolve, reject }
-let loading = 0; // pictures being fetched and decoded
-let preparing = 0; // pictures loaded and not yet scored: each one joins the batch or leaves
-let scoring = false;
-let timer = null;
-
-/** The SigLIP2 embeddings of one picture's views, scored together with the other pictures being prepared. */
-function embeddings(input) {
-  return new Promise((resolve, reject) => {
-    waiting.push({ ...input, since: performance.now(), resolve, reject });
-    runBatch();
-  });
+/** The server is done with this picture (answered or not): the next one further down may go. */
+function landed(entry) {
+  entry.answered = true;
+  if (entry.ahead) {
+    entry.ahead = false;
+    ahead--;
+    sendSoon();
+  }
 }
 
-/**
- * Runs the model on the waiting pictures once the batch is full, or nobody else is about to join (all loaded
- * pictures are waiting and none is loading), or the first one has waited BATCH_WAIT ms.
- */
-async function runBatch() {
-  if (scoring || waiting.length === 0) {
-    return;
+async function request(batch) {
+  const { server, token } = settings.server;
+  const started = performance.now();
+  stats.requests++;
+  for (const entry of batch) {
+    entry.timer = setTimeout(() => entry.visible && queueLocal(entry, "maybe"), HEDGE_MS);
   }
-  const queued = waiting.reduce((n, w) => n + w.views, 0);
-  const coming = preparing + loading - waiting.length;
-  const age = performance.now() - waiting[0].since;
-  if (queued < MAX_BATCH && coming > 0 && age < BATCH_WAIT) {
-    timer ??= setTimeout(() => {
-      timer = null;
-      runBatch();
-    }, BATCH_WAIT - age);
-    return;
-  }
-  clearTimeout(timer);
-  timer = null;
-  scoring = true;
-  const take = [];
-  let n = 0;
-  while (waiting.length > 0 && (take.length === 0 || n + waiting[0].views <= MAX_BATCH)) {
-    const w = waiting.shift();
-    take.push(w);
-    n += w.views;
-  }
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), REQUEST_MS);
   try {
-    const m = await models;
-    const size = SETTINGS.pictureSize;
-    const batch = new Float32Array(n * 3 * size * size);
-    let offset = 0;
-    for (const w of take) {
-      batch.set(w.data, offset);
-      offset += w.data.length;
+    const response = await fetch(`${server}/v1/pc/images`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ urls: batch.map((e) => e.url) }),
+      credentials: "omit",
+      cache: "no-store",
+      signal: abort.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
     }
-    const feeds = () => ({ pixel_values: new ort.Tensor("float32", batch, [n, 3, size, size]) });
-    let out;
-    try {
-      out = await run(m.picture, feeds(), ["pooler_output"], "picture");
-    } catch (error) {
-      if (!m.cpu) {
-        throw error;
+    const lines = new JsonLines((line) => {
+      if (line.rev !== undefined) {
+        if (line.rev !== settings.rev) {
+          chrome.runtime.sendMessage({ type: "fp:refresh" }).catch(() => {});
+        }
+        return;
       }
-      // The GPU failed (driver reset, device lost): back to the CPU for good, and this batch again.
-      const gpu = m.picture;
-      m.picture = m.cpu;
-      m.cpu = null;
-      stats.device = "cpu";
-      stats.gpuCheck += `; gpu failed later: ${error?.message ?? error}`;
-      gpu.release().catch(() => {});
-      out = await run(m.picture, feeds(), ["pooler_output"], "picture");
+      const entry = batch[line.i];
+      if (!entry) {
+        return;
+      }
+      landed(entry);
+      const v = ANSWERS[line.a];
+      if (!v) {
+        queueLocal(entry, "must"); // the server could not read it: this computer can (it is signed in)
+        return;
+      }
+      stats.server++;
+      stats.serverMs += performance.now() - started;
+      settle(entry, v === "paint" ? { v, src: `data:${line.ct};base64,${line.b}` } : { v });
+    });
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      lines.feed(value);
     }
-    stats.batches++;
-    stats.views += n;
-    const all = out.pooler_output.data;
-    const dim = all.length / n;
-    let v = 0;
-    for (const w of take) {
-      w.resolve(all.subarray(v * dim, (v + w.views) * dim));
-      v += w.views;
-    }
-  } catch (error) {
-    take.forEach((w) => w.reject(error));
+    breaker.ok();
+  } catch {
+    stats.requestErrors++;
+    breaker.fail();
   } finally {
-    scoring = false;
-    runBatch();
+    clearTimeout(timeout);
+    batch.forEach((e) => {
+      landed(e);
+      queueLocal(e, "must"); // whatever was not answered
+    });
   }
 }
 
-// ------------------------------------------------------------------ one picture
+// ------------------------------------------------------------------ this computer
 
-/** The faces decide (the server's score was in between): "clean" or "blocked". */
-async function byFaces(image, female, { heads, detector, classifier }) {
-  stats.looked++;
-  const box = letterbox(image.width, image.height);
-  const { width, height } = inputSize(box.width, box.height);
-  detectorCanvas.fillStyle = "#000";
-  detectorCanvas.fillRect(0, 0, width, height);
-  detectorCanvas.drawImage(image.source, 0, 0, box.width, box.height);
-  const pixels = detectorCanvas.getImageData(0, 0, width, height).data;
-  const raw = await run(detector, { input: new ort.Tensor("float32", toYunetInput(pixels, width, height), [1, 3, height, width]) }, undefined, "detect");
-  const outputs = Object.fromEntries(Object.entries(raw).map(([name, tensor]) => [name, tensor.data]));
-  const faces = countedFaces(decode(outputs, { width })).slice(0, MAX_FACES);
-  const rects = faces.map((face) => faceCrop(face, box.scale, image.width, image.height)).filter(Boolean);
-  if (rects.length === 0) {
-    stats.noFace++;
-    return withoutFaces(female, heads.thresholds);
+function queueLocal(entry, kind) {
+  if (pending.get(entry.key) !== entry || entry.local === "running" || entry.local === "must") {
+    return;
   }
-  const out = await run(classifier, { pixel_values: cropBatch(image, rects, SETTINGS.classifierSize) }, undefined, "classify");
-  const first = femaleProbabilities(out.logits.data);
-  stats.faces += rects.length;
-  const opinions = first.map((p) => firstOpinion(p));
-  if (opinions.includes("woman")) {
-    return "blocked";
-  }
-  const unsure = rects.filter((_, i) => opinions[i] === "unsure");
-  if (unsure.length === 0) {
-    return "clean";
-  }
-  const second = await vit();
-  const out2 = await run(second, { pixel_values: cropBatch(image, unsure, SETTINGS.vitSize) }, undefined, "second");
-  stats.unsure += unsure.length;
-  return verdict(first, femaleProbabilities(out2.logits.data));
-}
-
-/** "clean" or "blocked" for one image URL; throws when the image cannot be read. */
-export async function analyze(url) {
-  const t = performance.now();
-  let image;
-  loading++;
-  try {
-    image = await loadImage(url);
-  } catch (error) {
-    loading--;
-    runBatch(); // the others need not wait for this picture
-    throw error;
-  }
-  stats.load += performance.now() - t;
-  stats.images++;
-  const icon = Math.min(image.width, image.height) < SETTINGS.minSide;
-  if (!icon) {
-    preparing++; // before it stops "loading": the batch keeps waiting for it
-  }
-  loading--;
-  try {
-    if (icon) {
-      stats.icon++;
-      runBatch();
-      return "clean";
-    }
-    let female;
-    try {
-      const input = pictureInput(image);
-      const m = await models;
-      female = femaleScore(await embeddings(input), m.heads);
-    } finally {
-      preparing--;
-      runBatch(); // the others may have been waiting for this picture
-    }
-    const m = await models;
-    const opinion = pictureOpinion(female, m.heads.thresholds);
-    if (opinion !== "look") {
-      stats[opinion]++;
-      return opinion === "woman" ? "blocked" : "clean";
-    }
-    return await byFaces(image, female, m);
-  } finally {
-    image.close();
-  }
-}
-
-// ------------------------------------------------------------------ queue: de-duplicated, cached, visible first
-
-const cache = new Map(); // url -> verdict (insertion order = LRU)
-const pending = new Map(); // url -> { promise, resolve, urgent }
-const queues = [[], []]; // [visible, the rest]
-let active = 0;
-
-function remember(url, v) {
-  cache.delete(url);
-  cache.set(url, v);
-  if (cache.size > CACHE_SIZE) {
-    cache.delete(cache.keys().next().value);
-  }
-}
-
-function request(url, visible) {
-  if (cache.has(url)) {
-    const v = cache.get(url);
-    remember(url, v);
-    return Promise.resolve(v);
-  }
-  const existing = pending.get(url);
-  if (existing) {
-    if (visible && !existing.urgent) {
-      existing.urgent = true;
-      queues[0].push(url);
-    }
-    return existing.promise;
-  }
-  let resolve;
-  const promise = new Promise((r) => (resolve = r));
-  pending.set(url, { promise, resolve, urgent: visible });
-  queues[visible ? 0 : 1].push(url);
+  clearTimeout(entry.timer);
+  entry.local = kind;
+  toLocal[kind === "must" ? 0 : 1].push(entry);
   pump();
-  return promise;
+}
+
+function nextForLocal() {
+  const [must, maybe] = toLocal;
+  for (const pass of [true, false]) { // what is on the screen first
+    for (let i = 0; i < must.length; i++) {
+      const entry = must[i];
+      if (pending.get(entry.key) !== entry || entry.local === "running") {
+        must.splice(i--, 1);
+      } else if (entry.visible || !pass) {
+        must.splice(i, 1);
+        return entry;
+      }
+    }
+  }
+  while (maybe.length > 0) { // from the end: the server is working on the first ones
+    const entry = maybe.pop();
+    if (pending.get(entry.key) === entry && entry.local === "maybe") {
+      return entry;
+    }
+  }
+  return null;
 }
 
 function pump() {
-  while (active < WORKERS) {
-    const url = queues[0].shift() ?? queues[1].shift();
-    if (url === undefined) {
+  while (running < LOCAL_AT_ONCE) {
+    const entry = nextForLocal();
+    if (!entry) {
       return;
     }
-    const entry = pending.get(url);
-    if (!entry) {
-      continue; // already served through the other queue
-    }
-    active++;
-    analyze(url)
-      .then((v) => {
-        remember(url, v);
-        return v;
-      }, () => "error") // not cached: a later visit tries again
-      .then((v) => {
-        pending.delete(url);
-        entry.resolve(v);
-        active--;
+    entry.local = "running";
+    running++;
+    const started = performance.now();
+    checkHere(entry)
+      .catch((error) => {
+        problems.push(`${error?.message ?? error} ${entry.url.slice(0, 160)}`);
+        problems.splice(0, problems.length - 20);
+        return { v: "fail" };
+      })
+      .then((result) => {
+        if (pending.get(entry.key) === entry) {
+          stats.local++;
+          stats.localMs += performance.now() - started;
+        }
+        const wait = PAINT_WAIT_MS - (performance.now() - entry.askedAt);
+        if (entry.level === 2 && result.v !== "clean" && entry.asked && !entry.answered && wait > 0) {
+          setTimeout(() => settle(entry, result), wait);
+        } else {
+          settle(entry, result);
+        }
+        running--;
         pump();
       });
   }
 }
 
+async function checkHere({ url, level }) {
+  const started = performance.now();
+  const response = await fetch(url, { credentials: "include", cache: "force-cache", signal: AbortSignal.timeout(LOAD_MS) });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  let blob = await response.blob();
+  const read = performance.now();
+  stats.loadMs += read - started;
+  if (blob.type.startsWith("image/svg")) {
+    if (!svgHasPhoto(await blob.text())) {
+      return { v: "clean" };
+    }
+    blob = await rasterize(blob);
+  }
+  const result = await pictures.call({ kind: "picture", blob, level });
+  stats.checkMs += performance.now() - read;
+  return result;
+}
+
+/** createImageBitmap does not take SVG blobs: drawn through an <img>. */
+async function rasterize(blob) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, 1024 / Math.max(img.naturalWidth || 512, img.naturalHeight || 512));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round((img.naturalWidth || 512) * scale)), Math.max(1, Math.round((img.naturalHeight || 512) * scale)));
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await canvas.convertToBlob();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * A worker with the models. A check that does not come back in time means that the worker is stuck: it is
+ * replaced, and only the checks it held fail (and are asked again by the page) — never everything after them.
+ */
+class Checker {
+  constructor(role, limitMs) {
+    Object.assign(this, { role, limitMs, worker: null, calls: new Map(), next: 0, info: null });
+  }
+
+  start() {
+    this.worker = new Worker(`checker.js?role=${this.role}`, { type: "module" });
+    this.worker.onmessage = ({ data }) => {
+      if (data.info) {
+        this.info = data.info;
+        headsVersion = data.info.heads ?? headsVersion;
+        return;
+      }
+      const call = this.calls.get(data.id);
+      if (call) {
+        this.calls.delete(data.id);
+        clearTimeout(call.timer);
+        data.error ? call.reject(new Error(data.error)) : call.resolve(data.result);
+      }
+    };
+    this.worker.onerror = () => this.restart();
+  }
+
+  restart() {
+    stats.workerRestarts++;
+    this.worker?.terminate();
+    this.worker = null;
+    const calls = [...this.calls.values()];
+    this.calls.clear();
+    for (const call of calls) {
+      clearTimeout(call.timer);
+      call.reject(new Error("checker restarted"));
+    }
+  }
+
+  call(message) {
+    if (!this.worker) {
+      this.start();
+    }
+    return new Promise((resolve, reject) => {
+      const id = ++this.next;
+      // The first check also waits for the models to load.
+      const timer = setTimeout(() => this.restart(), this.info ? this.limitMs : this.limitMs + 60_000);
+      this.calls.set(id, { resolve, reject, timer });
+      this.worker.postMessage({ ...message, id });
+    });
+  }
+}
+
+const pictures = new Checker("pictures", 30_000);
+const video = new Checker("video", 10_000);
+// The models are loaded ahead (a few seconds after Chrome starts), so the first picture only this computer can
+// check does not wait for them.
+setTimeout(() => pictures.worker ?? pictures.start(), 3000);
+
+/**
+ * One video frame. The faces are answered at once (tens of ms, in a worker of its own, so pictures do not hold a
+ * playing video). Women without a visible face and nudity need the whole-picture model: now and then ("deep"),
+ * when no picture is waiting, as a second answer.
+ */
+async function checkFrame(port, { id, data, deep }) {
+  const { level } = settings;
+  const answer = (v) => post(port, { t: "frame", id, v });
+  try {
+    const blob = await (await fetch(data)).blob();
+    if (level < 3) {
+      const { v } = await video.call({ kind: "frame", blob });
+      answer(v);
+      if (v !== "clean") {
+        return;
+      }
+    }
+    if (deep && running === 0) {
+      running++;
+      try {
+        answer((await pictures.call({ kind: "scene", blob, level })).v);
+      } finally {
+        running--;
+        pump();
+      }
+    } else if (level >= 3) {
+      answer("same"); // nothing was checked: what was decided before stays
+    }
+  } catch {
+    answer("fail");
+  }
+}
+
+// ------------------------------------------------------------------ the pages
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "fp") {
+    return;
+  }
+  port.onMessage.addListener(async (message) => {
+    if (message.t === "ask") {
+      await prepared;
+      for (const { id, url, visible } of message.items) {
+        ask(port, id, url, Boolean(visible));
+      }
+    } else if (message.t === "drop") {
+      message.ids.forEach((id) => leave(port, id));
+    } else if (message.t === "frame") {
+      await checkFrame(port, message);
+    }
+  });
+  port.onDisconnect.addListener(() => leave(port));
+  post(port, { t: "ready" });
+});
+
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message?.type === "fp:ping") {
     reply({ ready: true });
-    return false;
+  } else if (message?.type === "fp:settings") {
+    settings = message.settings;
+    reply({ ok: true });
+  } else if (message?.type === "fp:stats") {
+    reply({
+      ...stats, problems, waiting: pending.size, known: known.size, serverOk: Boolean(settings.server) && breaker.closed,
+      hasServer: Boolean(settings.server), heads: headsVersion, checker: pictures.info, isolated: self.crossOriginIsolated,
+    });
   }
-  if (message?.type === "fp:stats") {
-    reply({ ...stats, threads: ort.env.wasm.numThreads, isolated: self.crossOriginIsolated, heads: headsVersion });
-    return false;
-  }
-  if (message?.type !== "fp:analyze" || typeof message.url !== "string") {
-    return false;
-  }
-  request(message.url, Boolean(message.visible)).then((v) => reply({ verdict: v }));
-  return true;
+  return false;
 });
+const prepared = Promise.all([
+  loaded,
+  chrome.runtime.sendMessage({ type: "fp:settings?" }).then((s) => (settings = s ?? settings), () => {}),
+]);

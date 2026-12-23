@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>האתר לא פתוח במחשב הזה</title>
+<link rel="icon" href="icons/icon48.png">
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f3f6fa; color: #1d2733;
+    font: 17px/1.6 "Segoe UI", Arial, sans-serif; }
+  main { width: min(30rem, calc(100vw - 2rem)); background: #fff; border-radius: 18px; padding: 2rem; box-sizing: border-box;
+    box-shadow: 0 6px 30px rgb(29 39 51 / 10%); text-align: center; }
+  img { width: 56px; height: 56px; }
+  h1 { font-size: 1.45rem; margin: .8rem 0 .3rem; }
+  p { margin: .4rem 0; color: #51606f; }
+  #host { direction: ltr; font-weight: 600; color: #1d2733; overflow-wrap: anywhere; }
+  textarea { width: 100%; box-sizing: border-box; margin-top: 1rem; padding: .7rem; border: 1px solid #c9d3de; border-radius: 10px;
+    font: inherit; resize: vertical; min-height: 4.2rem; }
+  button { margin-top: .9rem; border: 0; border-radius: 10px; padding: .65rem 1.4rem; font: inherit; font-weight: 600; cursor: pointer; }
+  .main { background: #1668dc; color: #fff; }
+  .other { background: #e8eef5; color: #1d2733; }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible, textarea:focus-visible { outline: 3px solid #9cc3f7; outline-offset: 2px; }
+  #result { font-weight: 600; color: #1d2733; min-height: 1.6em; }
+  [hidden] { display: none; }
+</style>
+<main>
+  <img src="icons/icon128.png" alt="">
+  <h1 id="title">האתר לא פתוח במחשב הזה</h1>
+  <p id="host"></p>
+  <p id="text"></p>
+  <form id="ask" hidden>
+    <textarea id="note" maxlength="300" aria-label="הערה למנהל" placeholder="למה צריך את האתר? (לא חובה)"></textarea>
+    <button class="main" id="send">בקשה לפתוח את האתר</button>
+  </form>
+  <p id="result" role="status"></p>
+  <button class="other" id="again" type="button" hidden>לנסות שוב</button>
+  <button class="other" id="back" type="button">חזרה</button>
+</main>
+<script type="module" src="blocked.js"></script>
+</html>

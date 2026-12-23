@@ -1,6 +1,6 @@
 // Builds the FilterPhone Chrome component into dist/ (and filterphone-chrome.zip with --zip): the extension
-// sources, ONNX Runtime Web from node_modules, and the models: SigLIP2 and the ViT downloaded from their
-// publishers, YuNet (made any-size) and our own small gender classifier from models/ in this repository
+// sources, ONNX Runtime Web from node_modules, and the models: SigLIP2 (made 8-bit here) and the ViT downloaded from
+// their publishers, YuNet (made any-size) and our own small gender classifier from models/ in this repository
 // (training/). Every model is verified by SHA-256 (a changed or tampered file fails the build). Downloads are
 // cached in .cache/.
 //
@@ -30,11 +30,13 @@ export const MODELS = [
   },
   {
     // The FilterPhone server's model: SigLIP2 base/32 at 256 x 256 (google/siglip2-base-patch32-256,
-    // Apache-2.0), vision part, ONNX with 4-bit weights (MatMulNBits, block 32), from the same pinned revision
-    // the server uses (the server runs the full-precision file; measured: the same decisions within ~1%).
+    // Apache-2.0), vision part — the server's own full-precision file, made 8-bit here by
+    // training/siglip_int8.py (4 times faster in Chrome without a GPU, nearly the same scores).
     file: "siglip.onnx",
-    url: "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/vision_model_q4.onnx",
-    sha256: "9e82237d9a1d89948502aff9df02129c28698d793e01f15f62e2267682615499",
+    url: "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/vision_model.onnx",
+    urlSha256: "0ddb7507cfcb54c2cd503029949add9dc6586de67164bb69c2c09588cdcc9719",
+    make: "training/siglip_int8.py",
+    sha256: "564810b191f6f1476540f58a18e69046247f566191715c6467240fc4d3ade7a7",
   },
   {
     // Our small gender classifier, decides most faces: MobileNetV4-Conv-Small trained on FairFace and Open
@@ -52,8 +54,13 @@ export const MODELS = [
   },
 ];
 
-const ORT_FILES = ["ort.bundle.min.mjs", "ort-wasm-simd-threaded.jsep.mjs", "ort-wasm-simd-threaded.jsep.wasm"];
-const SOURCES = ["background.js", "content.js", "content.css", "decide.js", "offscreen.html", "offscreen.js", "yunet.js"];
+// CPU only (WebAssembly): the same path on every computer, with or without a GPU.
+const ORT_FILES = ["ort.wasm.bundle.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
+const SOURCES = [
+  "background.js", "blocked.html", "blocked.js", "checker.js", "content.css", "content.js", "decide.js", "gate.js",
+  "offscreen.html", "offscreen.js", "popup.html", "popup.js", "settings.js", "shared.js", "video.js", "yunet.js",
+];
+const HEAD_NAMES = ["female", "immodest", "nsfw"];
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
@@ -61,7 +68,7 @@ const HEADS = join("server", "filterphone", "engine", "heads.json");
 const EMBEDDER = "siglip2-base-patch32-256";
 
 /**
- * The server's "female" head and level-1 thresholds, from the backend checkout. Only what the extension uses;
+ * The server's heads and thresholds that the extension uses, from the backend checkout;
  * the build fails when the backend is missing or its heads are for another model (no silent fallback).
  */
 export async function serverHeads(backend = process.env.FILTERPHONE_BACKEND) {
@@ -72,7 +79,7 @@ export async function serverHeads(backend = process.env.FILTERPHONE_BACKEND) {
       continue;
     }
     const doc = JSON.parse(await readFile(path, "utf8"));
-    if (doc.format !== 1 || doc.embedder !== EMBEDDER || doc.dim !== 768 || !doc.heads?.female?.w) {
+    if (doc.format !== 1 || doc.embedder !== EMBEDDER || doc.dim !== 768 || !HEAD_NAMES.every((h) => doc.heads?.[h]?.w)) {
       throw new Error(`${path}: heads for ${doc.embedder} (format ${doc.format}), expected ${EMBEDDER}`);
     }
     const t = doc.thresholds;
@@ -81,8 +88,8 @@ export async function serverHeads(backend = process.env.FILTERPHONE_BACKEND) {
       version: doc.version,
       embedder: doc.embedder,
       dim: doc.dim,
-      female: { w: doc.heads.female.w, b: doc.heads.female.b },
-      thresholds: { female_strict: t.female_strict, female_check: t.female_check, female: t.female },
+      heads: Object.fromEntries(HEAD_NAMES.map((h) => [h, { w: doc.heads[h].w, b: doc.heads[h].b }])),
+      thresholds: { female_strict: t.female_strict, female_check: t.female_check, female: t.female, immodest: t.immodest },
     };
   }
   throw new Error(`the server's heads (${HEADS}) were not found in ${roots.join(", ")}: set FILTERPHONE_BACKEND to a checkout of the FilterPhone backend`);
@@ -97,7 +104,23 @@ async function exists(path) {
   }
 }
 
-async function model({ file, url, local, sha256: expected }) {
+/** Downloads a file to the cache; it must match the pinned SHA-256. */
+async function download(url, path, expected) {
+  console.log(`downloading ${url}`);
+  const res = await fetch(url, { redirect: "follow" });
+  if (!res.ok) {
+    throw new Error(`${url}: HTTP ${res.status}`);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  const actual = sha256(buf);
+  if (actual !== expected) {
+    throw new Error(`${url}: SHA-256 ${actual} does not match the pinned ${expected}`);
+  }
+  await mkdir(CACHE, { recursive: true });
+  await writeFile(path, buf);
+}
+
+async function model({ file, url, urlSha256, make, local, sha256: expected }) {
   if (local) {
     const path = join(HERE, local);
     const actual = sha256(await readFile(path));
@@ -113,18 +136,22 @@ async function model({ file, url, local, sha256: expected }) {
       return cached;
     }
   }
-  console.log(`downloading ${file}`);
-  const res = await fetch(url, { redirect: "follow" });
-  if (!res.ok) {
-    throw new Error(`${file}: HTTP ${res.status}`);
+  if (!make) {
+    await download(url, cached, expected);
+    return cached;
   }
-  const buf = Buffer.from(await res.arrayBuffer());
-  const actual = sha256(buf);
+  // Made here from a pinned download (Python with the packages in training/requirements.txt).
+  const source = join(CACHE, `source-${file}`);
+  if (!(await exists(source)) || sha256(await readFile(source)) !== urlSha256) {
+    await download(url, source, urlSha256);
+  }
+  console.log(`making ${file}`);
+  execFileSync(process.env.FILTERPHONE_PYTHON || "python3", [join(HERE, make), source, cached], { stdio: "inherit" });
+  await rm(source, { force: true }); // large, and needed once
+  const actual = sha256(await readFile(cached));
   if (actual !== expected) {
     throw new Error(`${file}: SHA-256 ${actual} does not match the pinned ${expected}`);
   }
-  await mkdir(CACHE, { recursive: true });
-  await writeFile(cached, buf);
   return cached;
 }
 

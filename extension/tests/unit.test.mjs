@@ -2,9 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decode, inputSize, iou, nonMaxSuppression, toYunetInput, INPUT } from "../src/yunet.js";
 import {
-  countedFaces, faceCrop, femaleProbabilities, femaleScore, firstOpinion, letterbox, parseHeads, pictureOpinion, pictureViews,
-  toClassifierInput, verdict, withoutFaces, SETTINGS,
+  countedFaces, faceCrop, femaleProbabilities, firstOpinion, letterbox, parseHeads, pictureOpinion, pictureScores, pictureViews,
+  toClassifierInput, withoutFaces, SETTINGS,
 } from "../src/decide.js";
+import { Breaker, JsonLines, publicHost, publicPicture, svgHasPhoto, urlKey } from "../src/shared.js";
+import { DEFAULTS, LIVE_FRESH_MS, effective, serverOf } from "../src/settings.js";
 import { serverHeads } from "../build.mjs";
 
 /** Zeroed YuNet outputs for a 640 input. */
@@ -118,48 +120,134 @@ test("the small model decides when it is sure; in between it asks the ViT", () =
   assert.ok(SETTINGS.sureMale < SETTINGS.femaleThreshold && SETTINGS.femaleThreshold < SETTINGS.sureFemale);
 });
 
-test("any woman blocks the image: sure by the small model, or by the ViT", () => {
-  assert.equal(verdict([0.9, 0.1]), "blocked");
-  assert.equal(verdict([0.1, 0.05]), "clean");
-  assert.equal(verdict([]), "clean");
-  // An unsure face alone does not block; the ViT's answer decides it.
-  assert.equal(verdict([0.5]), "clean");
-  assert.equal(verdict([0.5], [0.7]), "blocked");
-  assert.equal(verdict([0.5, 0.1], [0.3]), "clean");
-});
-
 /** Heads in the server's format (base64 little-endian float32) for a small test dimension. */
-function headsDoc(w, b, thresholds = { female_strict: 0.8248, female_check: 0.1721, female: 0.4446 }) {
-  const bytes = new Uint8Array(new Float32Array(w).buffer);
-  return { version: "test", dim: w.length, female: { w: btoa(String.fromCharCode(...bytes)), b }, thresholds };
+const THRESHOLDS = { female_strict: 0.8248, female_check: 0.1721, female: 0.4446, immodest: 0.3823 };
+function headsDoc(w, b, thresholds = THRESHOLDS) {
+  const head = (v) => ({ w: btoa(String.fromCharCode(...new Uint8Array(new Float32Array(v).buffer))), b });
+  return { version: "test", dim: w.length, heads: { female: head(w), immodest: head(w.map((x) => -x)), nsfw: head(w.map(() => 0)) }, thresholds };
 }
 
 test("the server's heads: base64 float32 weights, checked dimension and thresholds", () => {
-  const heads = parseHeads(headsDoc([1, -2, 0.5], 0.25));
-  assert.deepEqual([...heads.w], [1, -2, 0.5]);
-  assert.equal(heads.b, 0.25);
-  assert.throws(() => parseHeads({ ...headsDoc([1, 2], 0), dim: 3 }), /expected 3 weights/);
-  assert.throws(() => parseHeads(headsDoc([1, 2], 0, { female_strict: 0.8, female_check: 0.2 })), /bad threshold female/);
+  const { heads } = parseHeads(headsDoc([1, -2, 0.5], 0.25));
+  assert.deepEqual([...heads.female.w], [1, -2, 0.5]);
+  assert.equal(heads.immodest.b, 0.25);
+  assert.throws(() => parseHeads({ ...headsDoc([1, 2], 0), dim: 3 }), /expected 3 weights for female/);
+  const { immodest, ...rest } = THRESHOLDS;
+  assert.ok(immodest);
+  assert.throws(() => parseHeads(headsDoc([1, 2], 0, rest)), /bad threshold immodest/);
 });
 
-test("female score: logistic regression on the L2-normalised embedding, the strictest view counts", () => {
+test("scores: logistic regression on the L2-normalised embedding, the strictest view counts", () => {
   const heads = parseHeads(headsDoc([2, 0], -1));
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
   // [3, 4] normalised is [0.6, 0.8]: 2 * 0.6 - 1 = 0.2.
-  assert.ok(Math.abs(femaleScore(new Float32Array([3, 4]), heads) - sigmoid(0.2)) < 1e-6);
+  const one = pictureScores(new Float32Array([3, 4]), heads);
+  near(one.female, sigmoid(0.2));
+  near(one.immodest, sigmoid(-2.2));
+  near(one.nsfw, sigmoid(-1));
   // Two views: [0, 5] -> -1, [5, 0] -> 1; the higher one is the picture's score.
-  assert.ok(Math.abs(femaleScore(new Float32Array([0, 5, 5, 0]), heads) - sigmoid(1)) < 1e-6);
+  near(pictureScores(new Float32Array([0, 5, 5, 0]), heads).female, sigmoid(1));
 });
 
-test("the whole picture decides when sure, the faces in between, the score again when no face is found", () => {
-  const t = { female_strict: 0.8248, female_check: 0.1721, female: 0.4446 };
-  assert.equal(pictureOpinion(0.9, t), "woman");
-  assert.equal(pictureOpinion(0.8248, t), "woman");
-  assert.equal(pictureOpinion(0.1, t), "clean");
-  assert.equal(pictureOpinion(0.5, t), "look");
-  assert.equal(pictureOpinion(0.1721, t), "look");
-  assert.equal(withoutFaces(0.5, t), "blocked");
-  assert.equal(withoutFaces(0.3, t), "clean");
+test("what the whole picture says, by level", () => {
+  const at = (level, female, immodest = 0, nsfw = 0) => pictureOpinion({ female, immodest, nsfw }, THRESHOLDS, level);
+  assert.equal(at(1, 0.8248), "blocked");
+  assert.equal(at(1, 0.1), "clean");
+  assert.equal(at(1, 0.1721), "look"); // the faces decide
+  assert.equal(at(2, 0.9), "paint");
+  assert.equal(at(2, 0.9, 0.5), "blocked");
+  assert.equal(at(2, 0.1, 0.9), "clean"); // nobody to be immodest
+  assert.equal(at(3, 0.99, 0.99), "clean");
+  for (const level of [1, 2, 3]) {
+    assert.equal(at(level, 0, 0, SETTINGS.nsfw), "blocked");
+  }
+  assert.equal(withoutFaces(0.5, THRESHOLDS), "blocked");
+  assert.equal(withoutFaces(0.3, THRESHOLDS), "clean");
+});
+
+test("only addresses that anyone on the internet could open are sent to the server", () => {
+  for (const url of ["https://images.example.com/a.jpg", "http://cdn.site.co.il:8080/x?y=1"]) {
+    assert.ok(publicPicture(url), url);
+  }
+  for (const url of [
+    "data:image/png;base64,AAAA", "blob:https://a.com/1", "http://localhost/a.jpg", "http://192.168.1.4/a.jpg", "http://[::1]/a.jpg",
+    "https://router.lan/a.png", "https://printer/a.png", "https://user:pass@site.com/a.jpg", "https://site.com/logo.svg",
+    "file:///C:/a.jpg", `https://site.com/${"a".repeat(5000)}`,
+  ]) {
+    assert.ok(!publicPicture(url), url);
+  }
+  assert.ok(publicHost("www.ynet.co.il") && !publicHost("10.0.0.1") && !publicHost("nas.local") && !publicHost(""));
+});
+
+test("the server's answers are read line by line, however they are cut on the way", () => {
+  const got = [];
+  const lines = new JsonLines((x) => got.push(x));
+  for (const part of ['{"rev":"a"}\n{"i"', ':0,"a":"pass"}\n', '\n{"i":1,"a":"bl', 'ock"}\n']) {
+    lines.feed(part);
+  }
+  assert.deepEqual(got, [{ rev: "a" }, { i: 0, a: "pass" }, { i: 1, a: "block" }]);
+});
+
+test("a server that does not answer is left alone for a while, longer each time, and tried again", () => {
+  let now = 0;
+  const b = new Breaker({ failures: 3, base: 5000, max: 60_000, now: () => now });
+  b.fail();
+  b.fail();
+  assert.ok(b.closed);
+  b.fail();
+  assert.ok(!b.closed);
+  now = 5000;
+  assert.ok(b.closed); // one try
+  b.fail(); // still down: at once, and for longer
+  now = 14_999;
+  assert.ok(!b.closed);
+  now = 15_000;
+  assert.ok(b.closed);
+  b.ok();
+  b.fail();
+  assert.ok(b.closed);
+});
+
+test("what is kept on disk is a short key, not the address", () => {
+  const a = urlKey("https://example.com/a.jpg");
+  assert.equal(a, urlKey("https://example.com/a.jpg"));
+  assert.notEqual(a, urlKey("https://example.com/b.jpg"));
+  assert.ok(!a.includes("example"));
+  const keys = new Set(Array.from({ length: 50_000 }, (_, i) => urlKey(`https://example.com/${i}.jpg`)));
+  assert.equal(keys.size, 50_000);
+});
+
+test("a vector drawing is only checked when a photo is placed in it", () => {
+  assert.ok(!svgHasPhoto('<svg><path d="M0 0"/></svg>'));
+  assert.ok(svgHasPhoto('<svg><image href="data:image/jpeg;base64,AA"/></svg>'));
+});
+
+test("settings: strict by default, the server's fresh answer over the policy, unknown values ignored", () => {
+  assert.deepEqual(effective({}, null), DEFAULTS);
+  assert.equal(DEFAULTS.video, "filter");
+  const managed = { level: 2, video: "allow", web: "clean", paused: false };
+  assert.deepEqual(effective(managed, null), { ...DEFAULTS, level: 2, video: "allow", web: "clean" });
+  const now = 1_000_000_000_000;
+  const live = { at: now - 1000, config: { level: 3, video: "block", web: "", rev: "x" } };
+  assert.deepEqual(effective(managed, live, now), { ...DEFAULTS, level: 3, video: "block" });
+  assert.equal(effective(managed, { ...live, at: now - LIVE_FRESH_MS - 1 }, now).level, 2); // an old answer: the policy again
+  assert.deepEqual(effective({ level: 9, video: "x", web: "all", images: 1, paused: "yes" }, null), DEFAULTS);
+});
+
+test("settings: a pause ends by itself", () => {
+  const now = 1_000_000_000_000;
+  const live = (until) => ({ at: now, config: { paused: true, pausedUntil: until } });
+  assert.ok(effective({}, live(now / 1000 + 60), now).paused);
+  assert.ok(!effective({}, live(now / 1000 - 1), now).paused);
+  assert.ok(effective({}, live(0), now).paused); // until it is turned on again
+});
+
+test("settings: the server is used only with an address and a key", () => {
+  assert.deepEqual(serverOf({ server: "https://api.example.com", token: "t" }), { server: "https://api.example.com", token: "t" });
+  for (const bad of [undefined, {}, { server: "https://api.example.com" }, { server: "https://a.com/x", token: "t" }, { server: "ftp://a", token: "t" }]) {
+    assert.equal(serverOf(bad), null);
+  }
 });
 
 test("picture views: the whole picture, and for a banner up to 3 squares along it (the server's siglip_views)", () => {
@@ -180,9 +268,10 @@ test("picture views: the whole picture, and for a banner up to 3 squares along i
 });
 
 // Needs a checkout of the FilterPhone backend, as the build does (FILTERPHONE_BACKEND).
-test("build: the heads come from the backend checkout, only the female head and the level-1 thresholds", async () => {
-  const heads = await serverHeads();
-  assert.equal(heads.embedder, "siglip2-base-patch32-256");
-  assert.deepEqual(Object.keys(heads.thresholds).sort(), ["female", "female_check", "female_strict"]);
-  assert.equal(parseHeads(heads).w.length, 768);
+test("build: the heads come from the backend checkout, only the ones the extension uses", async () => {
+  const doc = await serverHeads();
+  assert.equal(doc.embedder, "siglip2-base-patch32-256");
+  assert.deepEqual(Object.keys(doc.heads).sort(), ["female", "immodest", "nsfw"]);
+  assert.deepEqual(Object.keys(doc.thresholds).sort(), ["female", "female_check", "female_strict", "immodest"]);
+  assert.equal(parseHeads(doc).heads.nsfw.w.length, 768);
 });

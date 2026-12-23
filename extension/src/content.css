@@ -1,25 +1,58 @@
-/* Every image and video is blurred from the first paint until the on-device filter has checked it; the page's
-   text and layout are never held back. Blocked images keep their place but show a plain grey box. */
-html:not([data-fp-off]) img:not([data-fp-state="clean"]),
-html:not([data-fp-off]) input[type="image"]:not([data-fp-state="clean"]),
-html:not([data-fp-off]) video:not([data-fp-state="clean"]),
-html:not([data-fp-off]) [style*="url("]:not([data-fp-state="clean"]) {
-  filter: blur(28px) !important;
+/* A picture is simply not shown until it was checked, like a picture that has not loaded yet: the place on the
+   page, the text and the links stay as they are, and nothing is blurred. Usually the answer is here before the
+   picture itself has arrived. Blocked pictures show a plain grey box in their place.
+   <html data-fp-images="off">: pictures are not filtered (paused, level 0). "hide": no pictures at all. */
+html:not([data-fp-images="off"]) img:not([data-fp-state="clean"], [data-fp-state="paint"], [data-fp-state="blocked"], [data-fp-state="unverified"]),
+html:not([data-fp-images="off"]) input[type="image"]:not([data-fp-state="clean"], [data-fp-state="paint"], [data-fp-state="blocked"], [data-fp-state="unverified"]),
+html:not([data-fp-images="off"]) svg image:not([data-fp-state="clean"]) {
+  opacity: 0 !important;
 }
 
-html:not([data-fp-off]) img[data-fp-state="blocked"],
-html:not([data-fp-off]) input[type="image"][data-fp-state="blocked"] {
+html:not([data-fp-images="off"]) :is(img, input[type="image"]):is([data-fp-state="blocked"], [data-fp-state="unverified"]),
+html[data-fp-images="hide"] :is(img, input[type="image"]) {
   object-position: -99999px -99999px !important;
-  background: #d9dde3 !important;
-  filter: none !important;
+  background: #dfe3e8 !important;
+  content: normal !important;
+  opacity: 1 !important;
 }
 
-html:not([data-fp-off]) [style*="url("][data-fp-state="blocked"] {
+/* Only the background picture is held back, never the element: its text, colour and children stay. */
+html:not([data-fp-images="off"]) [style*="url("]:not([data-fp-bg="clean"], [data-fp-bg="paint"]),
+html:not([data-fp-images="off"]) :is([data-fp-bg="pending"], [data-fp-bg="blocked"], [data-fp-bg="unverified"]),
+html[data-fp-images="hide"] :is([style*="url("], [data-fp-bg]) {
   background-image: none !important;
-  background-color: #d9dde3 !important;
-  filter: none !important;
+}
+html:not([data-fp-images="off"]) :is([data-fp-bg="blocked"], [data-fp-bg="unverified"]) {
+  background-color: #dfe3e8 !important;
 }
 
-html:not([data-fp-off]) video[data-fp-state="blocked"] {
+/* Videos. <html data-fp-video="off">: not filtered. "block": no videos. Otherwise a video is blurred until its
+   first frame was checked, and while a woman is seen in it; the sound goes on. */
+html:not([data-fp-video="off"]) video:not([data-fp-state="clean"]) {
+  filter: blur(var(--fp-blur, 36px)) grayscale(0.6) !important;
+  clip-path: inset(0) !important;
+}
+html[data-fp-video="block"] video {
   visibility: hidden !important;
+}
+
+/* Browsing level: nothing of the site is shown until it is known to be open. */
+html[data-fp-gate] body {
+  display: none !important;
+}
+html[data-fp-gate="checking"]::before {
+  content: "FilterPhone בודק את האתר. זה לוקח כמה שניות, רק בפעם הראשונה.";
+  position: fixed;
+  inset: 40% 24px auto;
+  text-align: center;
+  direction: rtl;
+  font: 18px/1.6 "Segoe UI", Arial, sans-serif;
+  color: #33404f;
+}
+
+/* YouTube Shorts (when they are blocked): the shelves and the links to them. */
+html[data-fp-shorts="block"] :is(ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], grid-shelf-view-model:has(a[href^="/shorts/"]),
+  ytd-guide-entry-renderer:has(a[title="Shorts"]), ytd-mini-guide-entry-renderer:has(a[title="Shorts"]),
+  ytd-video-renderer:has(a[href^="/shorts/"]), ytd-rich-item-renderer:has(a[href^="/shorts/"])) {
+  display: none !important;
 }

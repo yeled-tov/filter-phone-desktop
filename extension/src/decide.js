@@ -1,16 +1,16 @@
-// The on-device decision — the same order as the FilterPhone server (level 1), in three steps:
+// The decision on this computer, used when the FilterPhone server did not answer for a picture (needs a sign-in,
+// blob:, data:, the server is busy or unreachable) and for video frames. The server's own order:
 //
 // 1. Too small to show anyone (shorter side under 24 px, as on the server): an icon, clean.
-// 2. A woman in the picture? The server's own model: SigLIP2 base/32 (4-bit weights, ~110 ms per picture in a
-//    batch) with the server's linear heads (heads.json, taken from the server at build time), the same input
-//    and thresholds. It sees the whole picture, so it also finds women without a visible face (from behind,
-//    far away, face covered). Sure woman: blocked; sure no woman: clean. In between (about a fifth of the
-//    photos) the faces decide:
-// 3. Faces: YuNet finds them; our small gender model (MobileNetV4, a few ms per face) decides every face it is
-//    sure about, the large ViT the rest. No face found: the whole-picture score decides, as on the server.
+// 2. The server's own model on the whole picture: SigLIP2 base/32 (4-bit weights) with the server's linear heads
+//    (heads.json, taken from the server at build time), the same input and thresholds. Nudity: blocked at every
+//    level. A woman: level 1 blocks, level 2 blocks immodest dress and paints the face otherwise, level 3 shows.
+// 3. In between (about a fifth of the photos) the faces decide: YuNet finds them; our small gender model
+//    (MobileNetV4, a few ms per face) decides every face it is sure about, the large ViT the rest. No face found:
+//    the whole-picture score decides, as on the server.
 //
-// Measured on 3,086 held-out Open Images photos: 88.6% of the photos with a woman blocked (the server: 89.1%;
-// faces alone: 72.6%), 15.9% of the photos with only men and 1.1% of the photos without people
+// Measured for level 1 on 3,086 held-out Open Images photos: 88.6% of the photos with a woman blocked (the server:
+// 89.1%; faces alone: 72.6%), 15.9% of the photos with only men and 1.1% of the photos without people
 // (training/README.md).
 
 export const SETTINGS = Object.freeze({
@@ -25,6 +25,7 @@ export const SETTINGS = Object.freeze({
   minSide: 24, // px: pictures whose shorter side is smaller are icons, not checked (the server's MIN_SIDE)
   classifierSize: 160, // small model input
   vitSize: 224, // ViT input
+  nsfw: 0.3, // P(nudity) at or above this: blocked at every level (the server also has a body-parts detector)
 });
 
 /**
@@ -99,50 +100,69 @@ export function pictureViews(width, height, settings = SETTINGS) {
 
 /**
  * The server's heads (models/heads.json): logistic regressions on the L2-normalised SigLIP2 embedding, weights
- * as base64 little-endian float32. Only what the level-1 decision needs: "female" and its thresholds.
+ * as base64 little-endian float32.
  */
 export function parseHeads(doc) {
   const floats = (b64) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     return new Float32Array(bytes.buffer, 0, bytes.length / 4);
   };
-  const w = floats(doc.female.w);
-  if (w.length !== doc.dim) {
-    throw new Error(`heads: expected ${doc.dim} weights, got ${w.length}`);
+  const heads = {};
+  for (const name of HEADS) {
+    const w = floats(doc.heads[name].w);
+    if (w.length !== doc.dim) {
+      throw new Error(`heads: expected ${doc.dim} weights for ${name}, got ${w.length}`);
+    }
+    heads[name] = { w, b: Number(doc.heads[name].b) };
   }
   const t = doc.thresholds;
-  for (const k of ["female_strict", "female_check", "female"]) {
+  for (const k of ["female_strict", "female_check", "female", "immodest"]) {
     if (!(typeof t[k] === "number" && t[k] > 0 && t[k] < 1)) {
       throw new Error(`heads: bad threshold ${k}`);
     }
   }
-  return { version: doc.version, dim: doc.dim, w, b: Number(doc.female.b), thresholds: t };
+  return { version: doc.version, dim: doc.dim, heads, thresholds: t };
 }
 
-/** P(woman in the picture) per view, from the SigLIP2 embeddings (views x dim): the strictest view counts. */
-export function femaleScore(embeddings, heads) {
-  const { dim, w, b } = heads;
-  let best = 0;
-  for (let v = 0; v * dim < embeddings.length; v++) {
-    let dot = 0;
-    let norm = 0;
-    for (let i = 0; i < dim; i++) {
-      const e = embeddings[v * dim + i];
-      dot += e * w[i];
-      norm += e * e;
+export const HEADS = ["female", "immodest", "nsfw"];
+
+/** { female, immodest, nsfw } from the SigLIP2 embeddings (views x dim): the strictest view counts. */
+export function pictureScores(embeddings, { dim, heads }) {
+  const scores = {};
+  for (const name of HEADS) {
+    const { w, b } = heads[name];
+    let best = 0;
+    for (let v = 0; v * dim < embeddings.length; v++) {
+      let dot = 0;
+      let norm = 0;
+      for (let i = 0; i < dim; i++) {
+        const e = embeddings[v * dim + i];
+        dot += e * w[i];
+        norm += e * e;
+      }
+      const z = Math.min(30, Math.max(-30, dot / Math.sqrt(norm || 1) + b));
+      best = Math.max(best, 1 / (1 + Math.exp(-z)));
     }
-    const z = Math.min(30, Math.max(-30, dot / Math.sqrt(norm || 1) + b));
-    best = Math.max(best, 1 / (1 + Math.exp(-z)));
+    scores[name] = best;
   }
-  return best;
+  return scores;
 }
 
-/** What the server's score says: "woman" (blocked), "clean", or "look" (the faces decide). */
-export function pictureOpinion(female, thresholds) {
-  if (female >= thresholds.female_strict) {
-    return "woman";
+/**
+ * What the whole-picture scores say at a level: "blocked", "clean", "look" (the faces decide whether there is a
+ * woman) or "paint" (modest dress at level 2: the women's faces are painted over).
+ */
+export function pictureOpinion({ female, immodest, nsfw }, thresholds, level = 1, settings = SETTINGS) {
+  if (nsfw >= settings.nsfw) {
+    return "blocked";
   }
-  return female < thresholds.female_check ? "clean" : "look";
+  if (level >= 3 || female < thresholds.female_check) {
+    return "clean";
+  }
+  if (level === 2) {
+    return immodest >= thresholds.immodest ? "blocked" : "paint";
+  }
+  return female >= thresholds.female_strict ? "blocked" : "look";
 }
 
 /** In between and no face found (from behind, far away, a drawing): the whole-picture score decides, as on the server. */
@@ -156,11 +176,4 @@ export function firstOpinion(p, settings = SETTINGS) {
     return "woman";
   }
   return p <= settings.sureMale ? "man" : "unsure";
-}
-
-/** "blocked" when any face is a woman: sure by the small model, or by the ViT for the unsure ones. */
-export function verdict(first, second = [], settings = SETTINGS) {
-  return first.some((p) => firstOpinion(p, settings) === "woman") || second.some((p) => p >= settings.femaleThreshold)
-    ? "blocked"
-    : "clean";
 }

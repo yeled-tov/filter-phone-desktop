@@ -6,11 +6,50 @@
       "description": "Set by FilterPhone Desktop while the administrator has paused protection.",
       "type": "boolean"
     },
+    "server": {
+      "title": "FilterPhone server",
+      "description": "Where picture addresses are checked, for example https://filterphone.example.",
+      "type": "string"
+    },
+    "token": {
+      "title": "This computer's key for the FilterPhone server",
+      "description": "Allows only checking pictures and sites and reading this computer's settings.",
+      "type": "string"
+    },
+    "level": {
+      "title": "Picture filtering level",
+      "description": "0 off, 1 strict, 2 medium, 3 basic.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "images": {
+      "title": "Pictures",
+      "description": "filter (default) or hide: no pictures at all.",
+      "type": "string",
+      "enum": ["filter", "hide"]
+    },
     "video": {
       "title": "Video",
-      "description": "block (default) or allow, as set for this computer in the FilterPhone dashboard.",
+      "description": "filter (default), allow or block, as set for this computer in the FilterPhone dashboard.",
       "type": "string",
-      "enum": ["block", "allow"]
+      "enum": ["filter", "allow", "block"]
+    },
+    "web": {
+      "title": "Browsing level",
+      "description": "Empty: every site except forbidden ones. Otherwise only the sites of this level.",
+      "type": "string",
+      "enum": ["", "essential", "clean", "shopping"]
+    },
+    "shorts": {
+      "title": "YouTube Shorts",
+      "type": "string",
+      "enum": ["allow", "block"]
+    },
+    "googleImages": {
+      "title": "Google picture search",
+      "type": "string",
+      "enum": ["allow", "block"]
     }
   }
 }
