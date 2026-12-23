@@ -135,7 +135,7 @@ public sealed class CategoryItem : Bindable
         get
         {
             var n = Options.Count(o => o.IsSelected);
-            return n == 0 ? $"{Options.Count} אפשרויות" : $"{n} נבחרו מתוך {Options.Count}";
+            return n > 0 ? $"{n} נבחרו מתוך {Options.Count}" : Options.Count == 1 ? "אפשרות אחת" : $"{Options.Count} אפשרויות";
         }
     }
 
