@@ -21,10 +21,10 @@ const LOCAL_AT_ONCE = 4; // pictures being downloaded and checked here at once
 const PAINT_WAIT_MS = 2500; // level 2: the server paints a woman precisely, this computer only her face — wait for it
 const LOAD_MS = 8000;
 const MEMORY = 30_000;
+const REST_MS = 60_000; // a checking worker with nothing to do for this long is closed, and its memory is free again
 const KEEP_MS = 7 * 86_400_000;
 
 let settings = { level: 1, server: null };
-let headsVersion = "";
 const breaker = new Breaker();
 export const stats = {
   asked: 0, remembered: 0, server: 0, local: 0, failed: 0, blocked: 0, painted: 0, serverMs: 0, localMs: 0,
@@ -417,12 +417,14 @@ async function rasterize(blob) {
 }
 
 /**
- * A worker with the models. A check that does not come back in time means that the worker is stuck: it is
- * replaced, and only the checks it held fail (and are asked again by the page) — never everything after them.
+ * A worker with the models. It exists only while this computer has something to check itself: with the server
+ * answering and no video playing, no model is loaded at all. A check that does not come back in time means that the
+ * worker is stuck: it is replaced, and only the checks it held fail (and are asked again by the page) — never
+ * everything after them.
  */
 class Checker {
   constructor(role, limitMs) {
-    Object.assign(this, { role, limitMs, worker: null, calls: new Map(), next: 0, info: null });
+    Object.assign(this, { role, limitMs, worker: null, calls: new Map(), next: 0, info: null, rest: 0 });
   }
 
   start() {
@@ -430,7 +432,6 @@ class Checker {
     this.worker.onmessage = ({ data }) => {
       if (data.info) {
         this.info = data.info;
-        headsVersion = data.info.heads ?? headsVersion;
         return;
       }
       const call = this.calls.get(data.id);
@@ -438,15 +439,23 @@ class Checker {
         this.calls.delete(data.id);
         clearTimeout(call.timer);
         data.error ? call.reject(new Error(data.error)) : call.resolve(data.result);
+        if (this.calls.size === 0) {
+          this.rest = setTimeout(() => this.close(), REST_MS);
+        }
       }
     };
     this.worker.onerror = () => this.restart();
   }
 
+  close() {
+    clearTimeout(this.rest);
+    this.worker?.terminate();
+    Object.assign(this, { worker: null, info: null });
+  }
+
   restart() {
     stats.workerRestarts++;
-    this.worker?.terminate();
-    this.worker = null;
+    this.close();
     const calls = [...this.calls.values()];
     this.calls.clear();
     for (const call of calls) {
@@ -456,6 +465,7 @@ class Checker {
   }
 
   call(message) {
+    clearTimeout(this.rest);
     if (!this.worker) {
       this.start();
     }
@@ -471,9 +481,6 @@ class Checker {
 
 const pictures = new Checker("pictures", 30_000);
 const video = new Checker("video", 10_000);
-// The models are loaded ahead (a few seconds after Chrome starts), so the first picture only this computer can
-// check does not wait for them.
-setTimeout(() => pictures.worker ?? pictures.start(), 3000);
 
 const beside = []; // [{ port, url, video, used }]: video files followed beside the page (the latest last)
 
@@ -530,9 +537,9 @@ function close(entry) {
 setInterval(() => beside.filter((e) => performance.now() - e.used > 5000).forEach(close), 2500);
 
 /**
- * One video frame. The faces are answered at once (tens of ms, in a worker of its own, so pictures do not hold a
- * playing video). Women without a visible face and nudity need the whole-picture model: now and then ("deep"),
- * when no picture is waiting, as a second answer.
+ * One video frame, in a worker of its own, so pictures do not hold a playing video. The faces are answered at once
+ * (tens of ms). Women without a visible face and nudity need the whole picture: every few checks ("deep"), as a second
+ * answer.
  */
 async function checkFrame(port, { id, data, deep, url, time, playing }) {
   const { level } = settings;
@@ -546,14 +553,8 @@ async function checkFrame(port, { id, data, deep, url, time, playing }) {
         return;
       }
     }
-    if (deep && running === 0) {
-      running++;
-      try {
-        answer((await pictures.call({ kind: "scene", image, level })).v);
-      } finally {
-        running--;
-        pump();
-      }
+    if (deep) {
+      answer((await video.call({ kind: "scene", image, level })).v);
     } else if (level >= 3) {
       answer("same"); // nothing was checked: what was decided before stays
     }
@@ -596,7 +597,8 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   } else if (message?.type === "fp:stats") {
     reply({
       ...stats, problems, waiting: pending.size, known: known.size, serverOk: Boolean(settings.server) && breaker.closed,
-      hasServer: Boolean(settings.server), heads: headsVersion, checker: pictures.info, isolated: self.crossOriginIsolated,
+      hasServer: Boolean(settings.server), checker: pictures.info, isolated: self.crossOriginIsolated,
+      workers: [pictures, video].filter((c) => c.worker).length,
     });
   }
   return false;

@@ -1,54 +1,31 @@
 # The models of the Chrome component
 
-## The whole picture first: the server's model
+The FilterPhone server decides about pictures; the extension only sends their addresses. What must be checked on the
+computer itself (a picture the server cannot fetch, every picture while the server does not answer, and video frames,
+which are never sent) is checked by three small models, 19 MB together. They are loaded only when there is something to
+check, and closed again after a minute without work.
 
-The extension asks the FilterPhone server about a picture by its address. A picture the server cannot fetch (it needs a
-sign-in, or exists only inside the page), and every picture while the server does not answer, is checked on the
-computer itself. Then it decides as the server does:
+Versions before 1.0.1 carried the server's own picture model (144 MB) and a large face model (87 MB): a 208 MB package.
 
-1. **The server's model** looks at the whole picture: SigLIP2 base/32 at 256 x 256, the vision part, made 8-bit by
-   `siglip_int8.py` from the same full-precision file the server runs (144 MB), and the server's own linear heads and
-   thresholds (`server/filterphone/engine/heads.json` in the backend, copied into the build — not into this public
-   repository; `../build.mjs`). The same input as the server (stretched to a square; banners also in up to 3
-   squares). It sees women also without a visible face: from behind, far away, face covered.
-   P(woman) >= `female_strict` blocks, < `female_check` is clean.
-2. In between (about a fifth of the photos) **the faces decide**, with the face models below. No face found:
-   P(woman) >= `female` blocks, as on the server.
+1. **The whole picture** (`models/scene_vitxs_224.onnx`, 9 MB): is there a woman, immodest dress, nudity. It sees women
+   also without a visible face. Sure (>= 0.8) blocks, no woman (< 0.17) is clean.
+2. In between **the faces decide**: YuNet finds them (`models/yunet_dynamic.onnx`; OpenCV Zoo's 2023mar model with its
+   input made any-size by `yunet_dynamic.py`, weights unchanged, so a small picture is not padded to 640 x 640), and our
+   classifier (`models/gender_mnv4s_160.onnx`, ~12 ms per face in Chrome) says whose they are. No face found: the score
+   of the whole picture (>= 0.45 blocks).
 
-What the order gives, measured (`server_scores.py`, `faces_cache.py`, `server_order.py`) on 3,086 held-out Open Images
-photos (`oi_photos.py`: 973 with a woman, 981 with people but no woman, 1,121 without people — independent of the
-server's training, which used COCO) and on the 360 COCO photos below:
+## The whole-picture model
 
-| | Open Images: with a woman blocked | only men, blocked | no people, blocked | COCO: woman / men / none |
-|---|---|---|---|---|
-| faces only | 72.6% | 9.2% | 0.7% | 79.2% / 5.0% / 1.7% |
-| **the server's model at full precision, server order** | **89.1%** | 14.8% | 1.4% | **99.2%** / 10.0% / 1.7% |
+`scene_train.py` (its header lists the commands). TinyCLIP ViT-XS/16 (MIT; 8.3M parameters), taught by the server's
+model on 35,099 Open Images photos (`oi_photos.py`): it learns the server's four scores and, only while training, the
+server's 768-number description of the picture; plus the human labels for "a woman" and "a person". 8-bit weights for the
+matrix products, per channel. The server's classifier itself is not in this repository and not in the package.
 
-8-bit against full precision: plain 8-bit quantisation ruins this model (the female score moves by 0.20 on average).
-With the channels balanced first (SmoothQuant), about 3% of the photos change zone (woman / unsure / clean) and none
-went from "woman" to "clean" or back; the 4-bit file used before changed 6.4%.
+Measured (`order.py`) on 3,086 held-out Open Images photos and 360 COCO photos, level 1:
 
-Speed in Chrome, CPU only (WASM; there is no GPU path, so every computer behaves the same): ~90 ms per picture with 3
-threads and ~227 ms with a single thread (the 4-bit file: ~350 ms). `npm run test:e2e` prints the time of a page of new
-photos without any server.
-
-A small whole-picture model of our own (MobileNetV4, distilled from the server's scores on 35,000 Open Images
-photos) reached only AUC 0.86 for "a woman in the picture" (the server's model: 0.96) and, as a shortcut for
-"nobody in the picture", spared the server's model on too few photos (5-11%) to pay for itself; it is not used.
+@@TABLE@@
 
 # The face models
-
-For the pictures in between, three steps per picture:
-
-1. **YuNet** (`models/yunet_dynamic.onnx`) finds the faces. It is OpenCV Zoo's 2023mar model with its input
-   made any-size (`yunet_dynamic.py`; weights unchanged), so a small picture is not padded to 640 x 640.
-2. **Our small classifier** (`models/gender_mnv4s_160.onnx`, ~12 ms per face in Chrome) decides every face it
-   is sure about: P(female) >= 0.8 is a woman, <= 0.2 a man.
-3. **The ViT** (dima806/fairface_gender_image_detection, int8, ~400 ms per face in Chrome) gives the second
-   opinion for the faces in between, about a quarter of them.
-
-Before, the ViT classified every face. The cascade is as accurate and the classification step is ~3.5 times
-faster on real photos (see the measurements below).
 
 ## The small classifier
 

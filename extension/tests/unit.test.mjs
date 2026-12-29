@@ -2,12 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decode, inputSize, iou, nonMaxSuppression, toYunetInput, INPUT } from "../src/yunet.js";
 import {
-  countedFaces, faceCrop, femaleProbabilities, firstOpinion, letterbox, parseHeads, pictureOpinion, pictureScores, pictureViews,
-  toClassifierInput, withoutFaces, SETTINGS,
+  countedFaces, faceCrop, femaleProbabilities, isWoman, letterbox, pictureOpinion, pictureScores, pictureViews, toClassifierInput,
+  withoutFaces, SETTINGS,
 } from "../src/decide.js";
 import { Breaker, JsonLines, publicHost, publicPicture, svgHasPhoto, urlKey } from "../src/shared.js";
 import { DEFAULTS, LIVE_FRESH_MS, effective, serverOf } from "../src/settings.js";
-import { serverHeads } from "../build.mjs";
+import { stat } from "node:fs/promises";
+import { MODELS } from "../build.mjs";
 
 /** Zeroed YuNet outputs for a 640 input. */
 function emptyOutputs() {
@@ -111,59 +112,40 @@ test("female probability comes from the [female, male] logits", () => {
   assert.ok(probs[0] > 0.85 && probs[1] < 0.05);
 });
 
-test("the small model decides when it is sure; in between it asks the ViT", () => {
-  assert.equal(firstOpinion(0.95), "woman");
-  assert.equal(firstOpinion(SETTINGS.sureFemale), "woman");
-  assert.equal(firstOpinion(0.05), "man");
-  assert.equal(firstOpinion(SETTINGS.sureMale), "man");
-  assert.equal(firstOpinion(0.5), "unsure");
-  assert.ok(SETTINGS.sureMale < SETTINGS.femaleThreshold && SETTINGS.femaleThreshold < SETTINGS.sureFemale);
+test("a face is a woman's from an even chance; a video needs to be sure", () => {
+  assert.ok(isWoman(SETTINGS.femaleFace) && isWoman(0.95) && !isWoman(0.2));
+  assert.ok(SETTINGS.femaleFace < SETTINGS.sureFemale);
 });
 
-/** Heads in the server's format (base64 little-endian float32) for a small test dimension. */
-const THRESHOLDS = { female_strict: 0.8248, female_check: 0.1721, female: 0.4446, immodest: 0.3823 };
-function headsDoc(w, b, thresholds = THRESHOLDS) {
-  const head = (v) => ({ w: btoa(String.fromCharCode(...new Uint8Array(new Float32Array(v).buffer))), b });
-  return { version: "test", dim: w.length, heads: { female: head(w), immodest: head(w.map((x) => -x)), nsfw: head(w.map(() => 0)) }, thresholds };
-}
-
-test("the server's heads: base64 float32 weights, checked dimension and thresholds", () => {
-  const { heads } = parseHeads(headsDoc([1, -2, 0.5], 0.25));
-  assert.deepEqual([...heads.female.w], [1, -2, 0.5]);
-  assert.equal(heads.immodest.b, 0.25);
-  assert.throws(() => parseHeads({ ...headsDoc([1, 2], 0), dim: 3 }), /expected 3 weights for female/);
-  const { immodest, ...rest } = THRESHOLDS;
-  assert.ok(immodest);
-  assert.throws(() => parseHeads(headsDoc([1, 2], 0, rest)), /bad threshold immodest/);
-});
-
-test("scores: logistic regression on the L2-normalised embedding, the strictest view counts", () => {
-  const heads = parseHeads(headsDoc([2, 0], -1));
+test("scores: one probability per question, the strictest view of a banner counts", () => {
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
   const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
-  // [3, 4] normalised is [0.6, 0.8]: 2 * 0.6 - 1 = 0.2.
-  const one = pictureScores(new Float32Array([3, 4]), heads);
-  near(one.female, sigmoid(0.2));
-  near(one.immodest, sigmoid(-2.2));
-  near(one.nsfw, sigmoid(-1));
-  // Two views: [0, 5] -> -1, [5, 0] -> 1; the higher one is the picture's score.
-  near(pictureScores(new Float32Array([0, 5, 5, 0]), heads).female, sigmoid(1));
+  const one = pictureScores(new Float32Array([3, 0.5, -1, -4]));
+  assert.deepEqual(Object.keys(one), ["person", "female", "immodest", "nsfw"]);
+  near(one.female, sigmoid(0.5));
+  near(one.nsfw, sigmoid(-4));
+  const two = pictureScores(new Float32Array([3, 0.5, -1, -4, 1, 2, -2, 0]));
+  near(two.person, sigmoid(3));
+  near(two.female, sigmoid(2));
+  near(two.nsfw, sigmoid(0));
 });
 
 test("what the whole picture says, by level", () => {
-  const at = (level, female, immodest = 0, nsfw = 0) => pictureOpinion({ female, immodest, nsfw }, THRESHOLDS, level);
-  assert.equal(at(1, 0.8248), "blocked");
-  assert.equal(at(1, 0.1), "clean");
-  assert.equal(at(1, 0.1721), "look"); // the faces decide
+  const { femaleStrict, femaleCheck, immodest: limit, nsfw } = SETTINGS;
+  const at = (level, female, immodest = 0, nude = 0) => pictureOpinion({ female, immodest, nsfw: nude }, level);
+  assert.equal(at(1, femaleStrict), "blocked");
+  assert.equal(at(1, femaleCheck - 0.01), "clean");
+  assert.equal(at(1, femaleCheck), "look"); // the faces decide
   assert.equal(at(2, 0.9), "paint");
-  assert.equal(at(2, 0.9, 0.5), "blocked");
-  assert.equal(at(2, 0.1, 0.9), "clean"); // nobody to be immodest
+  assert.equal(at(2, 0.9, limit), "blocked");
+  assert.equal(at(2, femaleCheck - 0.01, 0.9), "clean"); // nobody to be immodest
   assert.equal(at(3, 0.99, 0.99), "clean");
   for (const level of [1, 2, 3]) {
-    assert.equal(at(level, 0, 0, SETTINGS.nsfw), "blocked");
+    assert.equal(at(level, 0, 0, nsfw), "blocked");
   }
-  assert.equal(withoutFaces(0.5, THRESHOLDS), "blocked");
-  assert.equal(withoutFaces(0.3, THRESHOLDS), "clean");
+  assert.equal(withoutFaces(SETTINGS.female), "blocked");
+  assert.equal(withoutFaces(SETTINGS.female - 0.01), "clean");
+  assert.ok(femaleCheck < SETTINGS.female && SETTINGS.female < femaleStrict);
 });
 
 test("only addresses that anyone on the internet could open are sent to the server", () => {
@@ -250,7 +232,7 @@ test("settings: the server is used only with an address and a key", () => {
   }
 });
 
-test("picture views: the whole picture, and for a banner up to 3 squares along it (the server's siglip_views)", () => {
+test("picture views: the whole picture, and for a banner up to 3 squares along it (as on the server)", () => {
   assert.deepEqual(pictureViews(640, 480), [{ x: 0, y: 0, w: 640, h: 480 }]);
   assert.deepEqual(pictureViews(400, 200), [{ x: 0, y: 0, w: 400, h: 200 }]); // aspect 2 exactly: not a banner
   assert.deepEqual(pictureViews(900, 100), [
@@ -267,11 +249,7 @@ test("picture views: the whole picture, and for a banner up to 3 squares along i
   ]);
 });
 
-// Needs a checkout of the FilterPhone backend, as the build does (FILTERPHONE_BACKEND).
-test("build: the heads come from the backend checkout, only the ones the extension uses", async () => {
-  const doc = await serverHeads();
-  assert.equal(doc.embedder, "siglip2-base-patch32-256");
-  assert.deepEqual(Object.keys(doc.heads).sort(), ["female", "immodest", "nsfw"]);
-  assert.deepEqual(Object.keys(doc.thresholds).sort(), ["female", "female_check", "female_strict", "immodest"]);
-  assert.equal(parseHeads(doc).heads.nsfw.w.length, 768);
+test("the component is light: the models together are under 25 MB", async () => {
+  const sizes = await Promise.all(MODELS.map(async ({ from }) => (await stat(new URL(`../${from}`, import.meta.url))).size));
+  assert.ok(sizes.reduce((a, b) => a + b) < 25_000_000, String(sizes));
 });

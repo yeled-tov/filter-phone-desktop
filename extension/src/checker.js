@@ -1,13 +1,13 @@
-// The models, in a worker (so a long run never holds the answers to the pages). Two of these run: "pictures" (the
-// whole-picture model, and the faces when it is unsure) and "video" (faces only, small models, one thread).
-// CPU only (WebAssembly, SIMD, threads): the same path on every computer, with or without a GPU. The whole-picture
-// model is 8-bit (training/siglip_int8.py): ~90 ms per picture with 3 threads, ~230 ms with one.
+// The models, in a worker (so a long run never holds the answers to the pages). Two of these run: "pictures" and
+// "video" (one thread, so a playing video and the pictures of a page do not hold each other). Three small models: the
+// whole picture, where the faces are, and whose they are. CPU only (WebAssembly, SIMD, threads): the same path on
+// every computer, with or without a GPU.
 
 import * as ort from "./lib/ort.wasm.bundle.min.mjs";
 import { INPUT, decode, inputSize, toYunetInput } from "./yunet.js";
 import {
-  SETTINGS, countedFaces, faceCrop, femaleProbabilities, firstOpinion, letterbox, parseHeads, pictureOpinion,
-  pictureScores, pictureViews, toClassifierInput, withoutFaces,
+  SETTINGS, countedFaces, faceCrop, femaleProbabilities, isWoman, letterbox, pictureOpinion, pictureScores, pictureViews,
+  toClassifierInput, withoutFaces,
 } from "./decide.js";
 
 const role = new URL(self.location.href).searchParams.get("role") === "video" ? "video" : "pictures";
@@ -31,11 +31,9 @@ const once = (make) => {
     throw error;
   }));
 };
-const siglip = once(() => loadModel("siglip.onnx"));
-const heads = once(async () => parseHeads(await (await fetch(new URL("models/heads.json", self.location.href))).json()));
+const scene = once(() => loadModel("scene.onnx"));
 const detector = once(() => loadModel("yunet.onnx"));
 const classifier = once(() => loadModel("gender.onnx"));
-const vit = once(() => loadModel("gender_vit_int8.onnx")); // large and rarely needed: loaded on first use
 
 let lastRun = Promise.resolve();
 /** One model run at a time: runs share the CPU threads. */
@@ -56,14 +54,14 @@ const detectorCanvas = canvas(INPUT);
 const pictureCanvas = canvas(SETTINGS.pictureSize);
 const cropCanvases = new Map(); // size -> 2d context
 
-/** The picture (and, for a banner, its parts) as the server's model sees it: stretched to a square, on white. */
+/** The picture (and, for a banner, its parts) as the model sees it: stretched to a square, on white. */
 function pictureInput(image, whole = false) {
   const size = SETTINGS.pictureSize;
   const views = whole ? [{ x: 0, y: 0, w: image.width, h: image.height }] : pictureViews(image.width, image.height);
   const stride = 3 * size * size;
   const data = new Float32Array(views.length * stride);
   views.forEach((v, i) => {
-    pictureCanvas.fillStyle = "#fff"; // transparency on white, as the browser shows it (and the server reads it)
+    pictureCanvas.fillStyle = "#fff"; // transparency on white, as the browser shows it (and as the server reads it)
     pictureCanvas.fillRect(0, 0, size, size);
     pictureCanvas.drawImage(image, v.x, v.y, v.w, v.h, 0, 0, size, size);
     toClassifierInput(pictureCanvas.getImageData(0, 0, size, size).data, size, data, i * stride);
@@ -106,15 +104,15 @@ async function decodeImage(source) {
   }
 }
 
-/** The scores of the server's heads for a picture (whole: without the parts of a banner). */
+/** { female, immodest, nsfw } of the whole picture (whole: without the parts of a banner). */
 async function scoresOf(image, whole = false) {
-  const out = await run(await siglip(), { pixel_values: pictureInput(image, whole) }, ["pooler_output"]);
-  return pictureScores(out.pooler_output.data, await heads());
+  const out = await run(await scene(), { pixel_values: pictureInput(image, whole) });
+  return pictureScores(out.logits.data);
 }
 
 // ------------------------------------------------------------------ faces
 
-/** The faces in the picture: [{ rect, p }] with P(female) of the small model, largest score first. */
+/** The faces in the picture: [{ rect, p }] with P(female), largest score first. */
 async function facesOf(image) {
   const box = letterbox(image.width, image.height);
   const { width, height } = inputSize(box.width, box.height);
@@ -131,16 +129,6 @@ async function facesOf(image) {
   }
   const out = await run(await classifier(), { pixel_values: cropBatch(image, rects, SETTINGS.classifierSize) });
   return femaleProbabilities(out.logits.data).map((p, i) => ({ rect: rects[i], p }));
-}
-
-/** Which of the faces are women: sure by the small model, or by the large one for the faces in between. */
-async function women(image, faces) {
-  const unsure = faces.filter((f) => firstOpinion(f.p) === "unsure");
-  if (unsure.length > 0) {
-    const out = await run(await vit(), { pixel_values: cropBatch(image, unsure.map((f) => f.rect), SETTINGS.vitSize) });
-    femaleProbabilities(out.logits.data).forEach((p, i) => (unsure[i].woman = p >= SETTINGS.femaleThreshold));
-  }
-  return faces.filter((f) => f.woman ?? firstOpinion(f.p) === "woman");
 }
 
 /** The picture with the women's faces painted grey (level 2, modest dress), as a data: address. */
@@ -171,43 +159,41 @@ async function checkPicture({ image: source, level }) {
       return { v: "clean" }; // an icon
     }
     const scores = await scoresOf(image);
-    const { thresholds } = await heads();
-    const opinion = pictureOpinion(scores, thresholds, level);
+    const opinion = pictureOpinion(scores, level);
     if (opinion === "blocked" || opinion === "clean") {
       return { v: opinion };
     }
     const faces = await facesOf(image);
+    const women = faces.filter((f) => isWoman(f.p));
     if (opinion === "paint") {
-      const found = await women(image, faces);
-      return found.length > 0 ? { v: "paint", src: await paint(image, found) } : { v: "clean" };
+      return women.length > 0 ? { v: "paint", src: await paint(image, women) } : { v: "clean" };
     }
     if (faces.length === 0) {
-      return { v: withoutFaces(scores.female, thresholds) };
+      return { v: withoutFaces(scores.female) };
     }
-    return { v: (await women(image, faces)).length > 0 ? "blocked" : "clean" };
+    return { v: women.length > 0 ? "blocked" : "clean" };
   } finally {
     image.close();
   }
 }
 
-/** A video frame, faces only: a woman's face the small model is sure about. */
+/** A video frame, the faces: a woman's face it is sure about (one wrong frame would blur the whole video). */
 async function checkFrame({ image: source }) {
   const image = await createImageBitmap(source);
   try {
     const faces = await facesOf(image);
-    return { v: faces.some((f) => firstOpinion(f.p) === "woman") ? "blocked" : "clean" };
+    return { v: faces.some((f) => f.p >= SETTINGS.sureFemale) ? "blocked" : "clean" };
   } finally {
     image.close();
   }
 }
 
-/** A video frame, the whole-picture model only: nudity, and (below level 3) a woman it is sure about. */
+/** A video frame, the whole picture: nudity, and (below level 3) a woman it is sure about. */
 async function checkScene({ image: source, level }) {
   const image = await createImageBitmap(source);
   try {
     const { female, nsfw } = await scoresOf(image, true);
-    const { thresholds } = await heads();
-    return { v: nsfw >= SETTINGS.nsfw || (level < 3 && female >= thresholds.female_strict) ? "blocked" : "clean" };
+    return { v: nsfw >= SETTINGS.nsfw || (level < 3 && female >= SETTINGS.femaleStrict) ? "blocked" : "clean" };
   } finally {
     image.close();
   }
@@ -223,8 +209,7 @@ self.onmessage = async ({ data }) => {
   }
 };
 
-const models = role === "video" ? [detector(), classifier()] : [siglip(), heads(), detector(), classifier()];
-Promise.all(models).then(async () => {
-  const info = { threads: ort.env.wasm.numThreads, isolated: self.crossOriginIsolated };
-  self.postMessage({ info: role === "video" ? info : { ...info, heads: (await heads()).version } });
-}, (error) => self.postMessage({ info: { error: String(error?.message ?? error) } }));
+Promise.all([scene(), detector(), classifier()]).then(
+  () => self.postMessage({ info: { threads: ort.env.wasm.numThreads, isolated: self.crossOriginIsolated } }),
+  (error) => self.postMessage({ info: { error: String(error?.message ?? error) } }),
+);

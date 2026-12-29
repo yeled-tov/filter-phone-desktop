@@ -124,7 +124,8 @@ test("with the server: only addresses are sent, the screen first, and known pict
     await p.evaluate(() => document.querySelector("[data-row='250']").scrollIntoView());
     await settled(p, { selector: "[data-row='250'], [data-row='251']", timeout: 5000 });
     assert.ok(site.api.asked.length < 90, `asked about ${site.api.asked.length}`);
-    assert.equal((await browser.stats()).local, 0);
+    const { local, workers } = await browser.stats();
+    assert.deepEqual({ local, workers }, { local: 0, workers: 0 }); // the computer only connects: no model was even loaded
   } finally {
     await browser.close();
     site.close();

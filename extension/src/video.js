@@ -1,6 +1,6 @@
 // Videos. The sound always goes on; the picture is blurred (content.css) until its first frame was checked, and
 // while a woman is seen in it. About twice a second a small copy of the current frame is checked on this computer
-// (never sent anywhere): the faces at once, and now and then the whole picture. When a site plays a video file of
+// (never sent anywhere): the faces at once, and every two seconds the whole picture. When a site plays a video file of
 // another site, the page may not read its frames; the picture desk then follows the same file beside it. Only a
 // player that cannot be read at all stays blurred, with its sound.
 
@@ -13,7 +13,7 @@
   const FRAME_SIDE = 448; // px, longer side of the copy
   const EVERY_MS = 600; // between checks while playing
   const HIDDEN_EVERY_MS = 400; // while blurred: comes back quickly
-  const DEEP_EVERY_MS = 8000;
+  const DEEP_EVERY_MS = 2000;
   const ANSWER_MS = 4000;
   const CLEAR_AFTER = 2; // checks in a row without a woman before a blurred video is shown again
   const MIN_SIDE = 48;

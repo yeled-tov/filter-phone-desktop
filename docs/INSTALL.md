@@ -97,7 +97,7 @@ Google Chrome נשאר תמיד (יש בו סימניות וסיסמאות של 
 מוגדרים ב-GitHub: מאגר `filter-phone-desktop` ← Settings ← Secrets and variables ← Actions ← New repository secret.
 
 - **`BACKEND_REPO_TOKEN`** — מאגר השרת (`yeled-tov/filterphone`) פרטי, ובדיקות החוזה בבנייה צריכות לקרוא
-  אותו (וגם בניית התוסף לכרום: היא לוקחת ממנו את קובץ ה"ראשים" של השרת, `heads.json`). יוצרים טוקן מוגבל: GitHub ← Settings ← Developer settings ← Personal access tokens ←
+  אותו. יוצרים טוקן מוגבל: GitHub ← Settings ← Developer settings ← Personal access tokens ←
   Fine-grained tokens ← Generate new token; ב-Repository access בוחרים **רק** את `yeled-tov/filterphone`,
   וב-Permissions רק **Contents: Read-only**. מעתיקים את הטוקן לסוד בשם `BACKEND_REPO_TOKEN`.
   הטוקן קורא בלבד ורק את המאגר הזה; כשהוא פג — מחדשים באותה דרך.
