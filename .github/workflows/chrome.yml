@@ -17,7 +17,7 @@ permissions:
 
 concurrency:
   group: chrome-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   PLAYWRIGHT_VERSION: "1.63.0"
@@ -61,3 +61,26 @@ jobs:
           path: extension/filterphone-chrome.zip
           retention-days: 30
           if-no-files-found: error
+
+  # A new version on main goes to the Chrome Web Store for review (extension/publish.mjs; setup: docs/CHROME_STORE.md).
+  # A job of its own: the store's key is never in the job that runs the installed packages.
+  store:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: filterphone-chrome
+          path: extension
+
+      - name: Send a new version to the Chrome Web Store
+        env:
+          CHROME_STORE_KEY: ${{ secrets.CHROME_STORE_KEY }}
+          CHROME_STORE_PUBLISHER: ${{ secrets.CHROME_STORE_PUBLISHER }}
+        run: node extension/publish.mjs

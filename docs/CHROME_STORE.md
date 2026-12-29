@@ -103,7 +103,29 @@
 
 ---
 
-## עדכון גרסה (התוסף כבר בחנות)
+## העלאה אוטומטית לחנות (מגדירים פעם אחת, כ-10 דקות)
+
+אחרי ההגדרה, כל גרסה חדשה של התוסף שנכנסת לענף הראשי עולה לחנות ונשלחת לבדיקה לבד (`extension/publish.mjs`). גוגל
+עדיין בודקת כל גרסה, ואחרי האישור היא מגיעה למחשבים לבד. הכול עם **אותו חשבון Gmail** של דף המפתחים.
+
+1. **פרויקט בגוגל:** https://console.cloud.google.com/projectcreate ← בשם כותבים `filterphone-store` ← **Create**.
+2. **הפעלת ה-API:** בשורת החיפוש למעלה כותבים `Chrome Web Store API` ← בוחרים אותו ← **Enable**.
+3. **חשבון שירות:** https://console.cloud.google.com/iam-admin/serviceaccounts ← בוחרים את הפרויקט ←
+   **Create service account** ← בשם כותבים `store-upload` ← **Done** (בלי לבחור הרשאות). ברשימה מופיעה כתובת
+   שנגמרת ב-`iam.gserviceaccount.com` — מעתיקים אותה.
+4. **המפתח:** לוחצים על הכתובת הזאת ← לשונית **Keys** ← **Add key** ← **Create new key** ← **JSON** ← **Create**. יורד קובץ.
+5. **חיבור לחנות:** https://chrome.google.com/webstore/devconsole ← **Account** ← מוסיפים את הכתובת משלב 3 במקום של
+   ה-service account ושומרים. באותו אזור (**Publisher ← Settings**) מופיע **Publisher ID** — מעתיקים.
+6. **הסודות ב-GitHub:** https://github.com/yeled-tov/filter-phone-desktop/settings/secrets/actions ← **New repository secret**,
+   פעמיים:
+   - שם `CHROME_STORE_KEY`, ובתוכן: כל מה שכתוב בקובץ משלב 4 (פותחים בפנקס רשימות, מסמנים הכול, מעתיקים).
+   - שם `CHROME_STORE_PUBLISHER`, ובתוכן: ה-Publisher ID משלב 5.
+7. מוחקים את הקובץ משלב 4 מהמחשב. **לא שולחים אותו לאף אחד, גם לא בצ'אט.** המפתח יכול להעלות גרסאות של התוסף, ולכן אם
+   הוא דלף — מוחקים אותו באותו מסך **Keys**.
+
+טקסטים, צילומי מסך, הרשאות חדשות ופרטיות עדיין משנים בדף המפתחים עצמו.
+
+## עדכון גרסה ידני (התוסף כבר בחנות)
 
 1. https://chrome.google.com/webstore/devconsole ← לוחצים על **FilterPhone**.
 2. לשונית **Package** ← **Upload new package** ← בוחרים את `filterphone-chrome.zip`.

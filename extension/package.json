@@ -5,7 +5,7 @@
   "description": "FilterPhone in Chrome: pictures, videos and sites, installed and managed by FilterPhone Desktop.",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests/unit.test.mjs",
+    "test": "node --test tests/unit.test.mjs tests/publish.test.mjs",
     "test:e2e": "node --test tests/e2e.test.mjs"
   },
   "devDependencies": {
