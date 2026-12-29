@@ -385,6 +385,7 @@ jobs:
           Set-ItemProperty "$chromeKey\ExtensionInstallForcelist" '2' 'ohahllgiabjaoigichmmfljhkcfikeof;https://clients2.google.com/service/update2/crx'
           Set-ItemProperty "$chromeKey\ExtensionInstallForcelist" '1' "$id;https://clients2.google.com/service/update2/crx"
           Set-ItemProperty "$chromeKey\3rdparty\extensions\$id\policy" 'paused' 0 -Type DWord
+          Set-ItemProperty $chromeKey 'WebAppInstallForceList' '[{"url":"https://chatgpt.com/","default_launch_container":"window"}]'
           Set-ItemProperty $chromeKey 'DnsOverHttpsMode' 'secure'
           Set-ItemProperty $chromeKey 'DnsOverHttpsTemplates' 'https://api.filterphone.com/dns-query/1-aaaaaaaaaaaaaaaaaaaaaaaaaa'
           foreach ($v in @{ BuiltInDnsClientEnabled = 1; IncognitoModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddPersonEnabled = 0; TaskManagerEndProcessEnabled = 0 }.GetEnumerator()) {
@@ -425,6 +426,7 @@ jobs:
           Set-ItemProperty "$chrome\URLBlocklist" '2' '*'
           Set-ItemProperty $product 'BrowsingHeld' 1 -Type DWord
           Set-ItemProperty $chrome 'DnsOverHttpsMode' 'secure'
+          Set-ItemProperty $chrome 'WebAppInstallForceList' '[{"url":"https://intranet.example/"},{"url":"https://intranet2.example/"},{"url":"https://chatgpt.com/"}]'
           Set-ItemProperty "$chrome\ExtensionInstallForcelist" '1' 'bdelejpiohldkkkffacgmkiocgfocnen;https://clients2.google.com/service/update2/crx'
           Set-ItemProperty "$chrome\ExtensionInstallForcelist" '2' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;https://example.invalid/update'
           Set-ItemProperty "$chrome\ExtensionInstallForcelist" '3' 'ohahllgiabjaoigichmmfljhkcfikeof;https://clients2.google.com/service/update2/crx'
@@ -433,6 +435,9 @@ jobs:
           $lists = (Get-Item "$chrome\URLBlocklist"), (Get-Item "$chrome\ExtensionInstallForcelist")
           if ($lists[0].ValueCount -ne 1 -or $lists[0].GetValue('1') -ne 'example.com' -or $lists[1].ValueCount -ne 1 -or $lists[1].GetValue('1') -notlike 'aaaa*') { throw "Chrome lists: ours should be gone and the others kept." }
           if ($null -ne (Get-Item $chrome).GetValue('DnsOverHttpsMode') -or (Test-Path $product)) { throw "Values of ours were left." }
+          $sites = (Get-Item $chrome).GetValue('WebAppInstallForceList')
+          if ($sites -ne '[{"url":"https://intranet.example/"},{"url":"https://intranet2.example/"}]') { throw "Sites as programs: ours should be gone and the others kept: $sites" }
+          Remove-ItemProperty $chrome 'WebAppInstallForceList'
           Remove-Item "$chrome\URLBlocklist", "$chrome\ExtensionInstallForcelist" -Recurse
           Write-Host "The recovery scripts removed ours and nothing else."
 

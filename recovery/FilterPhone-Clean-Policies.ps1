@@ -75,6 +75,21 @@ Remove-Entries "$chrome\ExtensionInstallForcelist" { param($v) ($v -split ';')[0
 if ((Get-ItemProperty 'HKLM:\SOFTWARE\FilterPhone Desktop' -ErrorAction SilentlyContinue).BrowsingHeld -eq 1) {
     Remove-Entries "$chrome\URLBlocklist" { param($v) $v -eq '*' }
 }
+# האתרים שהותקנו כתוכנה מחנות התוכנות (רשימה אחת, בפורמט JSON); רשומות של גורם אחר נשארות
+$sites = 'https://m365.cloud.microsoft/', 'https://docs.google.com/document/', 'https://docs.google.com/spreadsheets/',
+    'https://chatgpt.com/', 'https://gemini.google.com/app', 'https://claude.ai/',
+    'https://web.whatsapp.com/', 'https://mail.google.com/mail/', 'https://www.sefaria.org.il/',
+    'https://translate.google.com/', 'https://calendar.google.com/'
+$apps = (Get-ItemProperty ($HKLM + $chrome) -ErrorAction SilentlyContinue).WebAppInstallForceList
+if ($apps) {
+    $all = @(ConvertFrom-Json $apps | ForEach-Object { $_ })
+    $keep = @($all | Where-Object { $_.url -notin $sites })
+    if ($keep.Count -eq 0) { Remove-Val $chrome 'WebAppInstallForceList' }
+    elseif ($keep.Count -lt $all.Count) {
+        Set-ItemProperty ($HKLM + $chrome) 'WebAppInstallForceList' (ConvertTo-Json $keep -Compress)
+        $removed += $all.Count - $keep.Count
+    }
+}
 Remove-KeyIfEmpty $chrome
 
 # חסימת חנות Microsoft, חסימת התקנת אפליקציות, והפניית קישורים לדפדפן

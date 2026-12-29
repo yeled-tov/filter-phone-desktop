@@ -205,7 +205,7 @@ public static class Texts
         }
         if (age.TotalMinutes < 60)
         {
-            return $"לפני {(int)age.TotalMinutes} דקות";
+            return (int)age.TotalMinutes == 1 ? "לפני דקה" : $"לפני {(int)age.TotalMinutes} דקות";
         }
         return t.Value.ToLocalTime().ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.GetCultureInfo("he-IL"));
     }

@@ -24,7 +24,8 @@ public sealed class ArticleItem : INotifyPropertyChanged
     public Article Article { get; }
     public string Title => Article.Title;
     public string Subtitle => Article.Subtitle;
-    public string Label => Article.IsWeekly ? "המאמר השבועי" : "מאמר יומי";
+    public string Label => Article.IsWeekly ? "המאמר השבועי" : IsOfToday ? "המאמר היומי" : "מאמר יומי";
+    internal bool IsOfToday { get; set; }
     public string Meta => $"{Article.Category} · {Minutes}";
     public string Minutes => Article.Minutes == 1 ? "דקת קריאה" : $"{Article.Minutes} דק׳ קריאה";
     public string Accessible => $"{Title}. {Meta}{(IsRead ? ". נקרא" : string.Empty)}";
@@ -62,31 +63,25 @@ public sealed class ArticleItem : INotifyPropertyChanged
 }
 
 /// <summary>A subject to choose above the list of articles.</summary>
-public sealed class ArticleCategory(string name, Action<ArticleCategory> chosen) : INotifyPropertyChanged
+public sealed class ArticleCategory(string name, ArticlesViewModel owner) : INotifyPropertyChanged
 {
-    private bool _isSelected;
-
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public string Name { get; } = name;
 
     public bool IsSelected
     {
-        get => _isSelected;
+        get => owner.Category == Name;
         set
         {
-            if (_isSelected == value)
-            {
-                return;
-            }
-            _isSelected = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
             if (value)
             {
-                chosen(this);
+                owner.Category = Name;
             }
         }
     }
+
+    internal void Changed() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
 }
 
 /// <summary>The articles, as in the phone app: today's, this week's, all of them by subject, and the page that shows one.</summary>
@@ -130,11 +125,30 @@ public sealed class ArticlesViewModel : INotifyPropertyChanged
     public RelayCommand ReadCommand { get; }
 
     public bool HasArticles => _library.All.Count > 0;
-    public ArticleItem? Daily => ItemOf(_library.DailyFor(_day));
+    public ArticleItem? Daily { get; private set; }
     public ArticleItem? Weekly => ItemOf(_library.WeeklyFor(_day));
     public IReadOnlyList<ArticleItem> More => [.. _library.MoreFor(_day, 3).Select(a => ItemOf(a)!)];
     public IReadOnlyList<ArticleCategory> Categories { get; private set; } = [];
-    public IReadOnlyList<ArticleItem> List { get; private set; } = [];
+    public IReadOnlyList<ArticleItem> List => [.. _library.All.Where(a => _category == AllCategories || a.Category == _category).Select(a => ItemOf(a)!)];
+
+    public string Category
+    {
+        get => _category;
+        set
+        {
+            if (_category == value)
+            {
+                return;
+            }
+            _category = value;
+            foreach (var c in Categories)
+            {
+                c.Changed();
+            }
+            Changed();
+        }
+    }
+
     public string ReadLine => $"קראתם {_items.Values.Count(i => i.IsRead)} מתוך {_library.All.Count} מאמרים";
 
     // ---- the page of one article
@@ -154,6 +168,7 @@ public sealed class ArticlesViewModel : INotifyPropertyChanged
         if (_day != DateOnly.FromDateTime(now))
         {
             _day = DateOnly.FromDateTime(now);
+            ChooseDaily();
             Changed();
         }
         if (now < _nextLoad)
@@ -188,19 +203,18 @@ public sealed class ArticlesViewModel : INotifyPropertyChanged
         {
             _category = AllCategories;
         }
-        Categories = [.. library.Categories.Prepend(AllCategories).Select(c => new ArticleCategory(c, Choose))];
-        Categories.Single(c => c.Name == _category).IsSelected = true;
+        Categories = [.. library.Categories.Prepend(AllCategories).Select(c => new ArticleCategory(c, this))];
+        ChooseDaily();
+        Changed();
     }
 
-    private void Choose(ArticleCategory category)
+    private void ChooseDaily()
     {
-        _category = category.Name;
-        foreach (var other in Categories.Where(c => c != category))
+        Daily = ItemOf(_library.DailyFor(_day));
+        foreach (var item in _items.Values)
         {
-            other.IsSelected = false;
+            item.IsOfToday = item == Daily;
         }
-        List = [.. _library.All.Where(a => _category == AllCategories || a.Category == _category).Select(a => ItemOf(a)!)];
-        Changed();
     }
 
     internal void Show(ArticleItem? item)

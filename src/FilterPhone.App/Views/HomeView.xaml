@@ -26,7 +26,7 @@
             <Grid Width="148" Height="148" Margin="0,4,0,12">
               <app:ProtectionRing Value="{Binding RingValue}" Color="{Binding RingColor}" FlowDirection="LeftToRight"/>
               <StackPanel VerticalAlignment="Center">
-                <Image Source="/Assets/logo.png" Width="60" Height="60" RenderOptions.BitmapScalingMode="HighQuality" FlowDirection="LeftToRight"/>
+                <Image Source="pack://application:,,,/FilterPhone;component/Assets/logo.png" Width="60" Height="60" RenderOptions.BitmapScalingMode="HighQuality" FlowDirection="LeftToRight"/>
                 <TextBlock Text="FilterPhone" FontSize="13" FontWeight="Bold" Foreground="{StaticResource Navy}" TextAlignment="Center" Margin="0,2,0,0"/>
               </StackPanel>
             </Grid>
@@ -96,7 +96,7 @@
         <ItemsControl ItemsSource="{Binding Articles.More}" Focusable="False">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-              <app:ColumnsPanel MinColumnWidth="215" Gap="14"/>
+              <app:ColumnsPanel MinColumnWidth="250" Gap="14"/>
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>

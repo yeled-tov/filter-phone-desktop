@@ -254,6 +254,7 @@ public sealed class ScreenshotTests
         const double scale = 1.5;
         var bmp = new RenderTargetBitmap((int)(width * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bmp.Render(host);
+        host.DataContext = null;            // the next picture of the same page must not be changed by this one's radio buttons
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bmp));
         Directory.CreateDirectory(OutDir);
@@ -361,6 +362,7 @@ public sealed class ScreenshotTests
             Render(vm, "25-store-window", 760);
             vm.Page = HomePage.Articles;
             Render(vm, "26-articles", 900);
+            Assert.True(vm.Articles.Categories[0].IsSelected);
             vm.Articles.Daily!.OpenCommand.Execute(null);
             Assert.True(vm.Articles.IsReading);
             Render(vm, "27-article", 900);

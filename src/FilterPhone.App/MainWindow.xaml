@@ -18,7 +18,7 @@
       <DockPanel>
         <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Center" Text="{Binding Version}"/>
         <StackPanel Orientation="Horizontal">
-          <Image Source="/Assets/logo.png" Width="38" Height="38" RenderOptions.BitmapScalingMode="HighQuality" FlowDirection="LeftToRight"/>
+          <Image Source="pack://application:,,,/FilterPhone;component/Assets/logo.png" Width="38" Height="38" RenderOptions.BitmapScalingMode="HighQuality" FlowDirection="LeftToRight"/>
           <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="19" FontWeight="Bold" Foreground="{StaticResource Navy}"
                      Text="FilterPhone למחשב"/>
         </StackPanel>
@@ -29,7 +29,7 @@
     <Border DockPanel.Dock="Left" Style="{StaticResource GlassPanel}" Width="96" Padding="8,12" Margin="12,12,0,12"
             Visibility="{Binding ShowStatus, Converter={StaticResource Visible}}">
       <DockPanel>
-        <Image DockPanel.Dock="Top" Source="/Assets/logo.png" Width="44" Height="44" Margin="0,0,0,10" RenderOptions.BitmapScalingMode="HighQuality"
+        <Image DockPanel.Dock="Top" Source="pack://application:,,,/FilterPhone;component/Assets/logo.png" Width="44" Height="44" Margin="0,0,0,10" RenderOptions.BitmapScalingMode="HighQuality"
                FlowDirection="LeftToRight" AutomationProperties.Name="FilterPhone"/>
         <ScrollViewer VerticalScrollBarVisibility="Hidden" Focusable="False">
           <ItemsControl ItemsSource="{Binding Rail}" Focusable="False">

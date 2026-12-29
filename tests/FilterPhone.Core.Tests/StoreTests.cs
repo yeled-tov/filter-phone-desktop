@@ -34,6 +34,18 @@ public sealed class StoreTests
     }
 
     [Fact]
+    public void The_recovery_script_knows_every_site_of_the_store()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!Directory.Exists(Path.Combine(folder!.FullName, "recovery")))
+        {
+            folder = folder.Parent;
+        }
+        var script = File.ReadAllText(Path.Combine(folder.FullName, "recovery", "FilterPhone-Clean-Policies.ps1"));
+        Assert.All(StoreCatalog.All.Where(a => a.Address is not null), a => Assert.Contains($"'{a.Address!.AbsoluteUri}'", script, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void The_newest_libreoffice_is_read_from_its_list_of_versions()
     {
         const string page = """

@@ -41,6 +41,7 @@
   החוזים אומתו מול `server/filterphone/api/app.py` ו-`service.py`.
 - `Policy/` — בניית מדיניות AppLocker ומדיניות Chrome במכונה, וזיהוי Chrome שהופעל בלי הסינון שלו.
 - `Status/ProtectionEvaluator` — הפיכת בדיקות השכבות למצב כולל אחד וישר.
+- `Store/StoreCatalog` — רשימת התוכנות של החנות (ראו "חנות התוכנות"). `Articles/` — המאמרים, ומי מהם של היום.
 - `Ipc/IpcProtocol`, `Support/`, `Util/Redactor`, `Diagnostics/`.
 
 ### FilterPhone.Service — השירות המורשה (LocalSystem)
@@ -54,6 +55,7 @@
 - `Policy/AppxPolicyCheck` — שואל את מנוע AppLocker של Windows איך המדיניות מחליטה על אפליקציה ארוזה מותקנת.
 - `Engine/ProtectionEngine` — לולאת ההגנה: מיישרת כל שכבה, עם backoff חסום.
 - `Ipc/PipeServer` — Named Pipe עם ACL מצמצם ומערכת פקודות קבועה.
+- `Store/AppStore`, `Store/SiteApps` — החנות. `Infrastructure/ArticleStore` — המאמרים מהשרת, שמורים גם בלי אינטרנט.
 - מצבי שורת פקודה: `--cleanup`, `--remove-network-lock`, `--status`,
   `--verify`, `--diagnostics`, `--enroll`, `--removal-status`, `--authorize-removal CODE`.
 - `Infrastructure/Choices` — מה נאכף בפועל: הסכמת ההתקנה וגם ההגדרה מהדשבורד.
@@ -62,6 +64,28 @@
 ### FilterPhone.App — הממשק בעברית (משתמש רגיל, בלי מנהל)
 WPF עם `FlowDirection=RightToLeft`, מודע-DPI לכל מסך. מדבר עם השירות דרך ה-pipe
 בלבד, ומוודא שהצד השני הוא ה-`FilterPhone.Service.exe` המותקן.
+
+אותו עיצוב של אפליקציית הטלפון (`theme.dart`, `glass.dart`): סרגל בצד עם הדפים, ובמסך הבית — טבעת ההגנה, המאמר היומי
+והשבועי (אותם מאמרים ואותו חישוב של הטלפון) וקיצורים. בלי צללים וטשטוש, כי Windows מצייר אותם לאט במחשב בלי כרטיס מסך.
+
+## חנות התוכנות
+
+מחליפה את חנות Microsoft החסומה. הרשימה קבועה בקוד (`StoreCatalog`): לכל תוכנה — מאיפה מורידים, מי חייב לחתום עליה
+ואיך מתקינים בשקט. השרת לא יכול להוסיף תוכנה; הוא רק אומר אם החנות פתוחה במחשב (`app_store`) ואילו אתרים חסומים בו
+ולכן לא מוצעים (`store_off`).
+
+- **תוכנות** (Office, ‏LibreOffice, ‏Adobe Reader, ‏Zoom, ‏Google Drive) — ההתקנה יורדת מהיצרן ב-HTTPS לתיקייה של מנהלים
+  בלבד, Windows מאמת את החתימה ואת שם היצרן, ורק אז השירות מריץ אותה בשקט. לכן לא צריך סיסמת מנהל. אחת בכל פעם.
+  Office, ‏Reader, ‏Zoom ו-Drive מעדכנים את עצמם מהיצרן; ל-LibreOffice (ול-Reader) מופיע בחנות כפתור "עדכון" כשיש
+  גרסה חדשה.
+- **אתרים כתוכנה** (ChatGPT, ‏Gmail, ‏WhatsApp, ‏Office באינטרנט, ספריא…) — דרך המדיניות `WebAppInstallForceList` של Chrome:
+  חלון וסמל משלהם, תמיד בגרסה האחרונה, ומסוננים כמו כל אתר. Chrome פתוח מוסיף את הסמל בשולחן העבודה תוך עד 15 דקות;
+  "פתיחה" בחנות עובדת מיד. בהסרת FilterPhone הם נמחקים, ורשומות של אחרים במדיניות הזו לא נוגעים בהן.
+
+הבדיקה `store.yml` מתקינה כל תוכנה באמת, על Windows נקי, בכל שינוי בחנות.
+
+**להוסיף תוכנה**: שורה ב-`StoreCatalog`, צבע וציור ב-`Texts.StoreLook`; לאתר — גם ב-`STORE_SITES` בשרת (`api/pchome.py`);
+לתוכנה — גם ב-`store.yml`. לא מוסיפים: תוכנות שלא חתומות, תוכנות שליטה מרחוק, דפדפנים ומשחקים.
 
 ## מחזור ההפעלה (enrollment)
 

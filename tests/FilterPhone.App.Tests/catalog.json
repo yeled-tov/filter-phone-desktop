@@ -319,6 +319,13 @@
    "default": true
   },
   {
+   "id": "app_store",
+   "group": "windows",
+   "title": "חנות התוכנות של FilterPhone",
+   "desc": "תוכנות מאושרות (Office, ChatGPT, Zoom ועוד) להתקנה בלחיצה מתוך התוכנה, ישר מהאתר הרשמי של כל אחת.",
+   "default": true
+  },
+  {
    "id": "block_copilot",
    "group": "windows",
    "title": "חסימת Copilot",

@@ -9,7 +9,7 @@
       <StackPanel MaxWidth="1040" Margin="20,18,20,20">
         <TextBlock Style="{StaticResource PageTitle}" Text="מאמרים"/>
         <TextBlock Style="{StaticResource Hint}" FontSize="14" Text="{Binding ReadLine}" Margin="0,2,0,14"/>
-        <app:ColumnsPanel MinColumnWidth="260" Gap="14">
+        <app:ColumnsPanel MinColumnWidth="345" Gap="14">
           <v:ArticleTile DataContext="{Binding Daily}"/>
           <v:ArticleTile DataContext="{Binding Weekly}"/>
         </app:ColumnsPanel>

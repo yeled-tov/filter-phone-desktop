@@ -18,6 +18,7 @@ namespace FilterPhone.Service.Store;
 /// </summary>
 internal sealed class AppStore(ILogger<AppStore> log, ProtectionEngine? engine = null) : BackgroundService
 {
+    private const string FolderPrefix = "store-";
     private const int SuccessRebootInitiated = 1641;
     private const int SuccessRebootRequired = 3010;
     private const int AnotherInstallRunning = 1618;
@@ -104,6 +105,13 @@ internal sealed class AppStore(ILogger<AppStore> log, ProtectionEngine? engine =
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        if (Directory.Exists(Paths.Updates))
+        {
+            foreach (var left in Directory.GetDirectories(Paths.Updates, FolderPrefix + "*"))      // the PC was turned off in the middle
+            {
+                Delete(left);
+            }
+        }
         await foreach (var app in _queue.Reader.ReadAllAsync(ct).ConfigureAwait(false))
         {
             var problem = await InstallProgramAsync(app, ct).ConfigureAwait(false);
@@ -117,7 +125,7 @@ internal sealed class AppStore(ILogger<AppStore> log, ProtectionEngine? engine =
     {
         var program = app.Program ?? throw new ArgumentException("Not a program.", nameof(app));
         // Administrators only, so nobody can swap the file between the signature check and the installation.
-        var folder = Path.Combine(Paths.Updates, "store-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(Paths.Updates, FolderPrefix + Guid.NewGuid().ToString("N"));
         try
         {
             SecureDirectory.EnsureAll();

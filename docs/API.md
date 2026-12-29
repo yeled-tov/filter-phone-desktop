@@ -17,8 +17,7 @@
 | `/v1/transfer` | POST | קוד החלפת מכשיר (קידומת `FPT-`) | `token`, `public_key`, `name`, `platform`, `app_version`, `device_uid` |
 | `/v1/device` | GET | מצב המכשיר | — (טוקן) |
 | `/v1/device/heartbeat` | POST | דיווח תקופתי | ראו למטה |
-
-**אין המצאת נתיבים.** לקוח ה-Windows אינו דורש שום נתיב חדש בשרת.
+| `/v1/articles` | GET | המאמרים של מסך הבית | `rev` (של העותק השמור; כשלא השתנה דבר — חוזר רק `rev`) |
 
 ## תשובת ההפעלה (`/v1/enroll`, `/v1/transfer`)
 
@@ -31,7 +30,7 @@
 (`mode: "light"` — השם שהשרת נותן למחשב בלי VPN, המצב הכולל, מהדורת Windows, ומצב כל שכבה).
 
 התשובה כוללת את גרסת המדיניות, מרווח הדיווח, ו-`windows`: מה נאכף במחשב (Chrome בלבד, חנות, `block_ads`, אפשרויות
-Windows), השהיה, מפתח קוד ההסרה, ו-`dns.template` — כתובת ה-DNS המסנן של המחשב
+Windows), חנות התוכנות (`app_store`, ‏`store_off`), השהיה, מפתח קוד ההסרה, ו-`dns.template` — כתובת ה-DNS המסנן של המחשב
 (`https://api.filterphone.com/dns-query/<id>-<חתימה>`). כתובת אחרת מהצורה הזו, או משרת אחר, נדחית.
 
 ## טיפול בשגיאות ובמצבי קצה
