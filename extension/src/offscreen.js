@@ -168,13 +168,15 @@ function leave(port, id) {
   }
 }
 
-function settle(entry, result) {
+function settle(entry, result, keep = true) {
   if (pending.get(entry.key) !== entry) {
     return; // the other side answered first
   }
   pending.delete(entry.key);
   clearTimeout(entry.timer);
-  remember(entry.key, result);
+  if (keep) {
+    remember(entry.key, result);
+  }
   stats.blocked += result.v === "blocked";
   stats.painted += result.v === "paint";
   stats.failed += result.v === "fail";
@@ -275,9 +277,11 @@ async function request(batch) {
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
+    let current = true;
     const lines = new JsonLines((line) => {
       if (line.rev !== undefined) {
-        if (line.rev !== settings.rev) {
+        current = line.rev === settings.rev;
+        if (!current) { // these answers follow settings that are not here yet: used now, and not kept
           chrome.runtime.sendMessage({ type: "fp:refresh" }).catch(() => {});
         }
         return;
@@ -294,7 +298,7 @@ async function request(batch) {
       }
       stats.server++;
       stats.serverMs += performance.now() - started;
-      settle(entry, v === "paint" ? { v, src: `data:${line.ct};base64,${line.b}` } : { v });
+      settle(entry, v === "paint" ? { v, src: `data:${line.ct};base64,${line.b}` } : { v }, current);
     });
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     for (;;) {

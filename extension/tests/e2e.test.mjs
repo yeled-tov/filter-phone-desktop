@@ -264,20 +264,23 @@ test("levels and settings change on the open page: basic shows people, hide show
     const p = await browser.page();
     await p.goto(site.url("/a"));
     assert.deepEqual((await settled(p)).woman, ["blocked", "blocked"]);
-    site.api.verdict = at3;
-    site.api.config = { rev: "2", level: 3 };
-    assert.equal((await browser.refresh()).level, 3);
-    await p.waitForFunction(() => document.querySelector("[data-kind='woman']").getAttribute("data-fp-state") === "clean", null, { timeout: 5000 });
+    // Back and forth: the open page always ends with the answer of the new level, never with one of the level before.
+    for (const [rev, level, verdict, state] of [["2", 3, at3, "clean"], ["3", 1, byList, "blocked"], ["4", 3, at3, "clean"], ["5", 1, byList, "blocked"], ["6", 3, at3, "clean"]]) {
+      site.api.verdict = verdict;
+      site.api.config = { rev, level };
+      assert.equal((await browser.refresh()).level, level);
+      await p.waitForFunction((x) => document.querySelector("[data-kind='woman']").getAttribute("data-fp-state") === x, state, { timeout: 5000 });
+    }
     const man = () => p.evaluate(() => {
       const s = getComputedStyle(document.querySelector("[data-kind='man']"));
       return `${s.opacity} ${s.objectPosition.startsWith("-99999px")}`;
     });
     assert.equal(await man(), "1 false");
-    site.api.config = { rev: "3", level: 3, images: "hide" };
+    site.api.config = { rev: "7", level: 3, images: "hide" };
     await browser.refresh();
     await p.waitForFunction(() => document.documentElement.getAttribute("data-fp-images") === "hide", null, { timeout: 3000 });
     assert.equal(await man(), "1 true");
-    site.api.config = { rev: "4", level: 1, paused: true, pausedUntil: 0 };
+    site.api.config = { rev: "8", level: 1, paused: true, pausedUntil: 0 };
     await browser.refresh();
     await p.waitForFunction(() => document.documentElement.getAttribute("data-fp-images") === "off", null, { timeout: 3000 });
     assert.equal(await man(), "1 false");

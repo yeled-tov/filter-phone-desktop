@@ -678,6 +678,7 @@
     }
     if (filtering() && (before.level !== config.level || before.paused !== config.paused || before.images !== config.images)) {
       answers.clear();
+      [...questions.keys()].forEach(drop); // asked by the old settings: their answers no longer count
       eager = 0;
       for (const root of fp.roots) {
         root.querySelectorAll(`${PICTURES}, [${BG}], [style*='url(']`).forEach((el) => {

@@ -22,18 +22,16 @@ async function update(live) {
   const config = effective(managed, live ?? stored.live);
   const changed = JSON.stringify(config) !== JSON.stringify(stored.config);
   if (live || changed) {
+    // The picture desk first: the pages ask again the moment they see the new settings, and must be answered by them.
+    await chrome.runtime.sendMessage({ type: "fp:settings", settings: await deskSettings(live ?? stored.live) }).catch(() => {});
     await chrome.storage.local.set({ ...(live ? { live } : {}), ...(changed ? { config } : {}) });
-  }
-  if (changed || live) {
-    await chrome.runtime.sendMessage({ type: "fp:settings", settings: await deskSettings() }).catch(() => {});
   }
   return config;
 }
 
 /** For the picture desk: the level, and where to ask. */
-async function deskSettings() {
+async function deskSettings(live) {
   const managed = await policy();
-  const { live } = await chrome.storage.local.get("live");
   const { level } = effective(managed, live);
   return { level, server: serverOf(managed), rev: live?.config?.rev ?? "" };
 }
@@ -123,7 +121,7 @@ function blockedPage(params) {
 
 const HANDLERS = {
   "fp:wake": () => deskReady(),
-  "fp:settings?": () => deskSettings(),
+  "fp:settings?": async () => deskSettings((await chrome.storage.local.get("live")).live),
   "fp:refresh": () => refresh(),
   "fp:site": ({ host }) => (publicHost(host) ? site(host) : { state: "open" }),
   "fp:block": async ({ why, url, reason, ask }, sender) => {
