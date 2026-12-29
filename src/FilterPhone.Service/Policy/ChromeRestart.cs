@@ -63,8 +63,10 @@ internal static unsafe class ChromeRestart
             {
                 Tell(session, TimeToSave);
             }
-            var result = RunInSession(session, $"{Command} {changed.UtcTicks.ToString(CultureInfo.InvariantCulture)}");
-            log.LogInformation("Chrome in session {Session} was restarted for the new settings: {Result}", session, result);
+            var result = UserSession.Run(session, Environment.ProcessPath!, $"{Command} {changed.UtcTicks.ToString(CultureInfo.InvariantCulture)}",
+                HelperTimeout, window: false);
+            log.LogInformation("Chrome in session {Session} was restarted for the new settings: {Result}", session,
+                result == "exit code 1" ? "Chrome did not close" : result);
         }
     }
 
@@ -146,53 +148,5 @@ internal static unsafe class ChromeRestart
         return Win32.WTSSendMessage(IntPtr.Zero, session, Title, (uint)Title.Length * sizeof(char), Message, (uint)Message.Length * sizeof(char),
             Win32.MB_ICONINFORMATION | Win32.MB_SETFOREGROUND | Win32.MB_TOPMOST | Win32.MB_RIGHT | Win32.MB_RTLREADING,
             (uint)time.TotalSeconds, out _, wait: true);
-    }
-
-    /// <summary>Runs this program in the user's session as that user, and returns how it ended.</summary>
-    private static string RunInSession(uint session, string arguments)
-    {
-        if (!Win32.WTSQueryUserToken(session, out var token))
-        {
-            return "no user (error " + Marshal.GetLastPInvokeError() + ")";
-        }
-        var environment = IntPtr.Zero;
-        try
-        {
-            if (!Win32.CreateEnvironmentBlock(out environment, token, inherit: false))
-            {
-                return "no environment (error " + Marshal.GetLastPInvokeError() + ")";
-            }
-            var program = Environment.ProcessPath!;
-            fixed (char* command = $"\"{program}\" {arguments}\0".ToCharArray())
-            fixed (char* desktop = @"winsta0\default")
-            {
-                var si = new STARTUPINFOW { cb = (uint)sizeof(STARTUPINFOW), lpDesktop = (IntPtr)desktop };
-                PROCESS_INFORMATION pi = default;
-                if (!Win32.CreateProcessAsUser(token, program, command, IntPtr.Zero, IntPtr.Zero, false,
-                        Win32.CREATE_NO_WINDOW | Win32.CREATE_UNICODE_ENVIRONMENT, environment, Paths.System32, &si, &pi))
-                {
-                    return "not started (error " + Marshal.GetLastPInvokeError() + ")";
-                }
-                try
-                {
-                    return Win32.WaitForSingleObject(pi.hProcess, (uint)HelperTimeout.TotalMilliseconds) != 0 ? "still running"
-                        : Win32.GetExitCodeProcess(pi.hProcess, out var code) && code == 0 ? "done"
-                        : "Chrome did not close";
-                }
-                finally
-                {
-                    Win32.CloseHandle(pi.hThread);
-                    Win32.CloseHandle(pi.hProcess);
-                }
-            }
-        }
-        finally
-        {
-            if (environment != IntPtr.Zero)
-            {
-                Win32.DestroyEnvironmentBlock(environment);
-            }
-            Win32.CloseHandle(token);
-        }
     }
 }

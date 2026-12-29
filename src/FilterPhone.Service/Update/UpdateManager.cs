@@ -17,12 +17,13 @@ namespace FilterPhone.Service.Update;
 /// Safety: an installer is never run automatically unless it both matches the feed's SHA-256 and is signed by
 /// the expected publisher. On an unsigned build (no publisher configured) an available update is reported to
 /// the UI but never installed on its own — downloading an unverified program and running it as SYSTEM would be
-/// a remote-code-execution hole. The removal-code gate does not apply here: an in-place upgrade is not an
+/// a remote-code-execution hole. There the user presses "update now" in the program, and Windows asks for an
+/// administrator (see UpdateDownloader in Core). The removal-code gate does not apply here: an in-place upgrade is not an
 /// uninstall and keeps the enrolment, consent and data.
 /// </summary>
 internal sealed class UpdateManager(ILogger<UpdateManager> log, UpdateStatus status) : BackgroundService
 {
-    private static readonly TimeSpan FirstCheck = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan FirstCheck = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Every = TimeSpan.FromHours(6);
     private static readonly TimeSpan RetryAfterError = TimeSpan.FromMinutes(30);
 
@@ -118,7 +119,8 @@ internal sealed class UpdateManager(ILogger<UpdateManager> log, UpdateStatus sta
             return null;
         }
         using var http = NewClient(TimeSpan.FromSeconds(30), 64 * 1024);
-        return UpdateManifest.Parse(await http.GetStringAsync(uri, ct).ConfigureAwait(false));
+        var manifest = UpdateManifest.Parse(await http.GetStringAsync(uri, ct).ConfigureAwait(false));
+        return manifest is not null && manifest.IsFrom(uri) ? manifest : null;
     }
 
     private async Task<string?> DownloadAndVerifyAsync(UpdateManifest manifest, CancellationToken ct)

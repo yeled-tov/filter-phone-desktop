@@ -96,7 +96,7 @@
       "FilterPhone": {
         "type": "Project",
         "dependencies": {
-          "FilterPhone.Core": "[0.9.0, )"
+          "FilterPhone.Core": "[1.0.0, )"
         }
       },
       "filterphone.core": {

@@ -8,9 +8,9 @@
         Language="he-IL"
         FontFamily="Segoe UI"
         Foreground="{StaticResource Ink}"
-        Width="760" Height="860" MinWidth="560" MinHeight="600"
+        Width="760" Height="860" MinWidth="560" MinHeight="420"
         Background="{StaticResource Page}"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <DockPanel x:Name="Root">
     <!-- App bar, like the phone app: white, navy title, FilterPhone shield. -->
@@ -24,6 +24,25 @@
           </Grid>
           <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="19" FontWeight="Bold" Foreground="{StaticResource Navy}"
                      Text="FilterPhone למחשב"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- A new version: downloaded and installed from here, on whatever page is open. -->
+    <Border DockPanel.Dock="Top" DataContext="{Binding Update}" Background="{StaticResource AccentContainer}"
+            BorderBrush="{StaticResource Accent}" BorderThickness="0,0,0,1" Padding="20,10"
+            Visibility="{Binding HasUpdate, Converter={StaticResource Visible}}">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Style="{StaticResource FilledButton}" MinHeight="40" Margin="16,0,0,0" VerticalAlignment="Center"
+                Command="{Binding InstallCommand}" Visibility="{Binding CanInstall, Converter={StaticResource Visible}}">
+          <TextBlock Text="עדכון עכשיו" Foreground="White" FontWeight="Bold"/>
+        </Button>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock FontWeight="Bold" Text="{Binding Title}"/>
+          <TextBlock Style="{StaticResource Hint}" Text="{Binding Note}" AutomationProperties.LiveSetting="Polite"/>
+          <ProgressBar Height="6" Margin="0,8,0,2" Minimum="0" Maximum="1" Value="{Binding Progress, Mode=OneWay}"
+                       Foreground="{StaticResource Primary}" Background="{StaticResource Track}" BorderThickness="0"
+                       Visibility="{Binding Downloading, Converter={StaticResource Visible}}"/>
         </StackPanel>
       </DockPanel>
     </Border>

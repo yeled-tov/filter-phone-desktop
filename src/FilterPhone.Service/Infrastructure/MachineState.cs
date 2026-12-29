@@ -21,6 +21,7 @@ internal sealed class MachineState
     public string SupportWhatsApp { get; set; } = string.Empty;
 
     public DateTimeOffset? ProtectedSince { get; set; }
+    public DateTimeOffset? PausedUntil { get; set; }    // maintenance pause from the dashboard; also after a restart or an update
 
     public string? AppLockerMode { get; set; }          // "local" / "csp" when our policy is applied
     public string? AppLockerPolicySha256 { get; set; }  // which policy was applied (re-applied when the choice changes)
@@ -46,15 +47,18 @@ internal sealed class MachineState
         {
             if (File.Exists(Paths.StateFile))
             {
-                return JsonSerializer.Deserialize<MachineState>(File.ReadAllBytes(Paths.StateFile), Options) ?? new MachineState();
+                return Parse(File.ReadAllBytes(Paths.StateFile));
             }
         }
         catch (JsonException)
         {
-            // A corrupt state file must not stop protection; secrets and Chrome's settings live elsewhere.
+            // A corrupt state file must not stop protection; secrets and Chrome's settings live elsewhere, and the
+            // server says who this PC is as long as its token is here (ProtectionEngine.RestoreRegistrationAsync).
         }
         return new MachineState();
     }
+
+    internal static MachineState Parse(byte[] json) => JsonSerializer.Deserialize<MachineState>(json, Options) ?? new MachineState();
 
     public void Save() => SecureDirectory.WriteAllBytesAtomic(Paths.StateFile, JsonSerializer.SerializeToUtf8Bytes(this, Options));
 }

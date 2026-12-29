@@ -1,7 +1,10 @@
 <Project>
   <PropertyGroup>
-    <!-- One version for every component. CI overrides it from the release tag (v1.2.3 -> 1.2.3). -->
-    <Version Condition="'$(Version)' == ''">0.9.0</Version>
+    <!-- One version for every component and for the installer. To release: raise it (1.0.1, 1.0.2, …) and merge to main;
+         CI then publishes the release, and every PC offers the update inside the program (docs/INSTALL.md). -->
+    <Version>1.0.1</Version>
+    <!-- Only NuGet's lock files see this one; constant, so a new version does not change them. -->
+    <PackageVersion>1.0.0</PackageVersion>
     <Company>FilterPhone</Company>
     <Product>FilterPhone Desktop</Product>
     <Copyright>Copyright © FilterPhone</Copyright>

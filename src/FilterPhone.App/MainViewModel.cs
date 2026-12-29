@@ -90,7 +90,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ExportCommand = new RelayCommand(ExportAsync, () => !Busy);
         WhatsAppCommand = new RelayCommand(OpenSupportAsync);
         EmailCommand = new RelayCommand(OpenEmailAsync, () => EmailConfigured);
-        UpdateCommand = new RelayCommand(CheckUpdateAsync);
         StartRegisterCommand = new RelayCommand(StartRegisterAsync);
         StartActivationCommand = new RelayCommand(() => { Show(AppScreen.Activation); return Task.CompletedTask; });
         BackToWelcomeCommand = new RelayCommand(() => { Show(AppScreen.Welcome); return Task.CompletedTask; });
@@ -113,7 +112,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand ExportCommand { get; }
     public RelayCommand WhatsAppCommand { get; }
     public RelayCommand EmailCommand { get; }
-    public RelayCommand UpdateCommand { get; }
     public RelayCommand StartRegisterCommand { get; }
     public RelayCommand StartActivationCommand { get; }
     public RelayCommand BackToWelcomeCommand { get; }
@@ -122,6 +120,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand NewRequestCommand { get; }
 
     public RegistrationViewModel Registration { get; }
+
+    public UpdateViewModel Update { get; } = new();
 
     public ObservableCollection<LayerRow> Rows { get; } = [];
 
@@ -175,28 +175,28 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string ServiceProblem { get; private set; } = Texts.ServiceDown;
 
     public string StateTitle => _snapshot is null ? "מתחבר לשירות ההגנה…" : Texts.StateTitle(_snapshot.Overall);
-    public string StateExplanation => _snapshot is null ? string.Empty : Texts.StateExplanation(_snapshot.Overall);
+    public string StateExplanation => _snapshot is not { } s ? string.Empty
+        : s.Overall == OverallState.Connecting && s.Checks.Values.All(c => c.State == CheckState.Unknown) ? "בודק את שכבות ההגנה. זה לוקח כמה שניות."
+        : Texts.StateExplanation(s.Overall);
     public string ServerMessage => _snapshot?.ServerMessage ?? string.Empty;
     public bool HasServerMessage => ServerMessage.Length > 0 && _snapshot?.Overall == OverallState.DeviceInactive;
 
     /// <summary>What the program is still downloading by itself (nothing for the user to do).</summary>
     public string SetupNote => _snapshot is not { } s ? string.Empty
         : s.InstallingChrome ? "מוריד ומתקין את Google Chrome. זה קורה לבד ולוקח כמה דקות."
-        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות (כ-150MB). השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום. בסיום הוא ייסגר וייפתח מחדש לבד."
+        : s.ChromeMustOpen ? "כרום מוריד את רכיב סינון התמונות . השאירו את כרום פתוח כמה דקות — אין צורך ללחוץ על כלום. בסיום הוא ייסגר וייפתח מחדש לבד."
         : string.Empty;
     public bool HasSetupNote => SetupNote.Length > 0;
     public Brush StateColor => _snapshot?.Overall switch
     {
         OverallState.Protected => Green,
-        OverallState.ProtectedWithLimitations => Amber,
+        OverallState.ProtectedWithLimitations or OverallState.Paused => Amber,
         OverallState.Connecting => Blue,
         OverallState.NotEnrolled or null => Gray,
         _ => Red,
     };
-    public string LastVerified => "בדיקה מלאה אחרונה שעברה: " + Texts.Ago(_snapshot?.LastVerified);
-    public string DeviceLine => _snapshot?.DeviceId is int id
-        ? $"מכשיר #{id}" + (_snapshot.LevelName is { Length: > 0 } l ? $" · רמת סינון: {l}" : string.Empty)
-        : string.Empty;
+    public string LastVerified => (_snapshot?.DeviceId is int id ? $"מכשיר #{id} · " : string.Empty)
+        + "בדיקה מלאה אחרונה שעברה: " + Texts.Ago(_snapshot?.LastVerified);
 
     public string Code
     {
@@ -256,13 +256,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ? "WhatsApp מותקן במחשב — ההודעה תיפתח בו."
         : "WhatsApp לא מותקן במחשב.";
 
-    // The version is wrapped in left-to-right marks so "0.9.0-ci.12" is not reordered inside the Hebrew line.
+    // Wrapped in left-to-right marks, so the number is not reordered inside the Hebrew line.
     public string Version => "גרסה \u200E" + ProductConfig.Version + "\u200E";
     public string WindowsLine => _snapshot is null ? string.Empty : $"Windows {_snapshot.WindowsEdition} · build {_snapshot.WindowsBuild}";
-    private string? _updateMessage;
-
-    /// <summary>What the automatic updater is doing, from the service (with a transient message after "check now").</summary>
-    public string UpdateState => _updateMessage ?? Texts.UpdateStatus(_snapshot?.Update ?? Core.Update.UpdateState.Unknown, _snapshot?.UpdateVersion);
 
     // ------------------------------------------------------------------ actions
 
@@ -512,32 +508,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task CheckUpdateAsync()
-    {
-        // The service checks and installs updates on its own; this just asks it to check right now.
-        _updateMessage = "בודק עדכונים…";
-        Changed(nameof(UpdateState));
-        try
-        {
-            var r = await ServiceClient.SendAsync(IpcProtocol.Commands.CheckUpdate, null, TimeSpan.FromSeconds(30));
-            if (r.Ok)
-            {
-                Apply(ServiceClient.ParseSnapshot(r.Data));
-            }
-            await Task.Delay(TimeSpan.FromSeconds(2));
-            await RefreshAsync();
-        }
-        catch (Exception e) when (e is ServiceUnavailableException or IOException or OperationCanceledException or InvalidDataException)
-        {
-            _updateMessage = Texts.ServiceDown;
-        }
-        finally
-        {
-            _updateMessage = null;
-            Changed(nameof(UpdateState));
-        }
-    }
-
     // ------------------------------------------------------------------ helpers
 
     private void Apply(ProtectionSnapshot? s)
@@ -548,6 +518,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         _snapshot = s;
         _gotSnapshot = true;
+        Update.FromService(s);
         Rows.Clear();
         foreach (var layer in Layers.All)
         {
@@ -555,15 +526,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 continue;
             }
+            var paused = c.Code == "paused";
             var color = c.State switch
             {
+                _ when paused => Amber,
                 CheckState.Ok => Green,
                 CheckState.Unsupported => Amber,
                 CheckState.Failed => Red,
                 CheckState.Pending => Blue,
                 _ => Gray,
             };
-            Rows.Add(new LayerRow(Texts.LayerName(layer), Texts.StateWord(c.State), Texts.CodeExplanation(c.Code), color));
+            Rows.Add(new LayerRow(Texts.LayerName(layer), paused ? "מושהה" : Texts.StateWord(c.State), Texts.CodeExplanation(c.Code), color));
         }
         if (!_supportEdited)
         {
@@ -573,11 +546,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         foreach (var p in new[]
                  {
                      nameof(IsEnrolled), nameof(ShowActivation), nameof(ShowStatus), nameof(StateTitle), nameof(StateExplanation),
-                     nameof(StateColor), nameof(LastVerified), nameof(DeviceLine), nameof(SupportNumber), nameof(SupportNumberDisplay),
+                     nameof(StateColor), nameof(LastVerified), nameof(SupportNumber), nameof(SupportNumberDisplay),
                      nameof(WindowsLine), nameof(ServerMessage), nameof(HasServerMessage), nameof(StateIcon), nameof(StateTint),
                      nameof(LevelLine), nameof(IsRejected), nameof(IsWaiting), nameof(PendingTitle), nameof(PendingMessage),
                      nameof(PendingWho), nameof(PendingLevel), nameof(PendingOptions), nameof(HasPendingOptions),
-                     nameof(PendingNote), nameof(HasPendingNote), nameof(PendingChecked), nameof(UpdateState),
+                     nameof(PendingNote), nameof(HasPendingNote), nameof(PendingChecked),
                      nameof(SetupNote), nameof(HasSetupNote),
                  })
         {

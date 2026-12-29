@@ -50,30 +50,144 @@ public sealed class ScreenshotTests
         return d;
     }
 
+    /// <summary>One thread for all tests: WPF allows one application in a process, and it belongs to the thread that made it.</summary>
+    private static readonly System.Collections.Concurrent.BlockingCollection<Action> Work = StartSta();
+
+    private static System.Collections.Concurrent.BlockingCollection<Action> StartSta()
+    {
+        var work = new System.Collections.Concurrent.BlockingCollection<Action>();
+        var t = new Thread(() =>
+        {
+            foreach (var action in work.GetConsumingEnumerable())
+            {
+                action();
+            }
+        })
+        { IsBackground = true };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        return work;
+    }
+
     private static void RunSta(Action action)
     {
-        Exception? error = null;
-        var t = new Thread(() =>
+        var done = new TaskCompletionSource();
+        Work.Add(() =>
         {
             try
             {
                 action();
+                done.SetResult();
             }
             catch (Exception e)
             {
-                error = e;
+                done.SetException(new InvalidOperationException("Failed: " + e.Message, e));
             }
         });
-        t.SetApartmentState(ApartmentState.STA);
-        t.Start();
-        t.Join();
-        if (error is not null)
+        done.Task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>The styles and colours of the program.</summary>
+    private static void Load()
+    {
+        if (Application.Current is null)
         {
-            throw new InvalidOperationException("Rendering failed: " + error.Message, error);
+            var app = new App();
+            app.InitializeComponent();
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;    // closing a preview window must not end the app
         }
     }
 
-    private static void Render(MainViewModel vm, string name, double height = 860)
+    /// <summary>1920x1080 at 150%, less the taskbar, the gap around the window and its title bar.</summary>
+    private const double SmallScreen = 720 - 48 - 24 - 32;
+
+    [Theory]
+    [InlineData(0, 0, 1280, 672)]            // 1920x1080 at 150%
+    [InlineData(0, 0, 1366, 728)]
+    [InlineData(0, 40, 1097, 577)]           // 1920x1080 at 175%, taskbar at the top
+    [InlineData(0, 0, 1920, 1032)]
+    public void The_window_opens_inside_the_screen_with_its_title_bar_and_buttons(double left, double top, double width, double height)
+    {
+        RunSta(() =>
+        {
+            Load();
+            var free = new Rect(left, top, width, height);
+            var window = new MainWindow(new MainViewModel(), live: false);
+            window.Place(free);
+            Assert.True(free.Contains(new Rect(window.Left, window.Top, window.Width, window.Height)),
+                $"{window.Left},{window.Top} {window.Width}x{window.Height} is not inside {free}");
+            Assert.Equal(WindowStartupLocation.Manual, window.WindowStartupLocation);
+            window.Close();
+
+            var vm = new MainViewModel();
+            vm.ApplyForPreview(new ProtectionSnapshot { Overall = OverallState.Paused, DeviceId = 59, Checks = Checks(CheckState.Pending) });
+            var root = Arrange(vm, window.Width, window.Height - 32);
+            var verify = Buttons(root).Single(b => b.Command == vm.VerifyCommand);
+            var bottom = verify.TransformToAncestor(root).Transform(new Point(0, verify.ActualHeight)).Y;
+            Assert.True(verify.ActualHeight > 0 && bottom <= window.Height - 32, $"The button ends at {bottom} of {window.Height - 32}");
+        });
+
+        static IEnumerable<Button> Buttons(DependencyObject o) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(o))
+            .Select(i => VisualTreeHelper.GetChild(o, i)).SelectMany(c => c is Button b ? [b] : Buttons(c));
+    }
+
+    [Fact]
+    public void Update_now_downloads_checks_and_starts_the_installer_then_closes_the_program()
+    {
+        RunSta(() =>
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "fp-app-update-" + Guid.NewGuid().ToString("N"));
+            var installer = new byte[300_000];
+            var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(installer));
+            var started = new List<string>();
+            var closed = 0;
+            var refuse = true;
+            var update = new UpdateViewModel(
+                () => new Core.Update.UpdateDownloader(new Feed($"{{\"version\":\"1.0.2\",\"url\":\"{Feed.Setup}\",\"sha256\":\"{sha}\"}}", installer),
+                    new Uri(Core.ProductConfig.DefaultUpdateManifestUrl)),
+                (file, arguments) =>
+                {
+                    Assert.Equal(installer, File.ReadAllBytes(file));
+                    Assert.Throws<IOException>(() => File.WriteAllBytes(file, [1]));             // cannot be replaced after the check
+                    if (refuse)
+                    {
+                        throw new System.ComponentModel.Win32Exception(1223);                    // "No" in Windows' question
+                    }
+                    started.Add(arguments);
+                },
+                () => closed++, folder, "1.0.1");
+            try
+            {
+                update.CheckAsync(silent: false).GetAwaiter().GetResult();
+                Assert.True(update.HasUpdate && update.CanInstall);
+                update.InstallAsync().GetAwaiter().GetResult();
+                Assert.True(update.CanInstall && closed == 0);
+                Assert.Contains("לא אושרה", update.Note, StringComparison.Ordinal);
+                refuse = false;
+                update.InstallAsync().GetAwaiter().GetResult();
+                using var self = Process.GetCurrentProcess();
+                Assert.Equal($"/SILENT /SUPPRESSMSGBOXES /NORESTART /REOPEN={self.SessionId}", Assert.Single(started));
+                Assert.Equal(1, closed);
+            }
+            finally
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        });
+    }
+
+    private sealed class Feed(string json, byte[] file) : System.Net.Http.HttpMessageHandler
+    {
+        public const string Setup = "https://github.com/yeled-tov/filter-phone-desktop/releases/download/v1.0.2/FilterPhone-Desktop-Setup.exe";
+
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new System.Net.Http.HttpResponseMessage
+            {
+                Content = request.RequestUri!.ToString() == Setup ? new System.Net.Http.ByteArrayContent(file) : new System.Net.Http.StringContent(json),
+            });
+    }
+
+    private static Border Arrange(MainViewModel vm, double width, double height)
     {
         var window = new MainWindow(vm, live: false);
         var root = (FrameworkElement)window.Content;
@@ -84,16 +198,23 @@ public sealed class ScreenshotTests
             DataContext = vm,
             FlowDirection = FlowDirection.RightToLeft,
             Background = (Brush)Application.Current!.Resources["Page"],
-            Width = 760,
+            Width = width,
             Height = height,
         };
         TextElement.SetForeground(host, (Brush)Application.Current!.Resources["Ink"]);
         TextElement.SetFontFamily(host, new FontFamily("Segoe UI"));
-        host.Measure(new Size(760, height));
-        host.Arrange(new Rect(0, 0, 760, height));
+        host.Measure(new Size(width, height));
+        host.Arrange(new Rect(0, 0, width, height));
         host.UpdateLayout();
         System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         host.UpdateLayout();
+        window.Close();
+        return host;
+    }
+
+    private static void Render(MainViewModel vm, string name, double height = 860)
+    {
+        var host = Arrange(vm, 760, height);
         const double scale = 1.5;
         var bmp = new RenderTargetBitmap((int)(760 * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bmp.Render(host);
@@ -102,7 +223,6 @@ public sealed class ScreenshotTests
         Directory.CreateDirectory(OutDir);
         using var file = File.Create(Path.Combine(OutDir, name + ".png"));
         encoder.Save(file);
-        window.Close();
     }
 
     [Fact]
@@ -114,12 +234,7 @@ public sealed class ScreenshotTests
             PresentationTraceSources.Refresh();
             PresentationTraceSources.DataBindingSource.Listeners.Add(errors);
             PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
-            if (Application.Current is null)
-            {
-                var app = new App();
-                app.InitializeComponent();
-                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;    // closing a preview window must not end the app
-            }
+            Load();
             var catalog = SampleCatalog();
 
             var vm = new MainViewModel();
@@ -225,6 +340,26 @@ public sealed class ScreenshotTests
             });
             Assert.True(vm.HasSetupNote);
             Render(vm, "12-status-chrome-downloads-filter", 1000);
+
+            // The free height of a 1920x1080 laptop at 150% (as on the customer's PC), paused, with a new version to install.
+            vm = new MainViewModel();
+            vm.ApplyForPreview(new ProtectionSnapshot
+            {
+                Overall = OverallState.Paused,
+                PausedUntil = DateTimeOffset.UtcNow.AddHours(1),
+                Checks = Checks(CheckState.Ok, (Layers.SecureDns, CheckState.Pending, "paused"), (Layers.ChromeExtension, CheckState.Pending, "paused"),
+                    (Layers.ChromeOnly, CheckState.Pending, "paused"), (Layers.StoreBlock, CheckState.Pending, "paused"), (Layers.ChromePolicy, CheckState.Pending, "paused")),
+                DeviceId = 59,
+                LevelName = "מחמיר",
+                LastVerified = DateTimeOffset.UtcNow.AddMinutes(-40),
+                WindowsEdition = "Professional",
+                WindowsBuild = "26200",
+            });
+            Render(vm, "13-status-paused-small-screen", SmallScreen);
+            vm.Update.Preview("1.0.2", progress: null);
+            Render(vm, "14-update-available-small-screen", SmallScreen);
+            vm.Update.Preview("1.0.2", progress: 0.43);
+            Render(vm, "15-update-downloading-small-screen", SmallScreen);
 
             var removal = new RemovalWindow();
             var content = (FrameworkElement)removal.Content!;

@@ -21,7 +21,7 @@ concurrency:
 
 env:
   # The same pinned backend commit as build.yml: the extension takes the server's heads from it.
-  FILTERPHONE_BACKEND_COMMIT: "b20027eedeb212c9ef40dcf86145437407a77f70"
+  FILTERPHONE_BACKEND_COMMIT: "a64c6f4169700bd499f616e107c0c24f43c51b03"
   PLAYWRIGHT_VERSION: "1.63.0"
 
 jobs:

@@ -5,7 +5,7 @@
 ; Producing the installer never requires secrets; joining the service (or an activation code) happens at first run.
 
 #ifndef AppVersion
-  #define AppVersion "0.9.0"
+  #define AppVersion "0.0.0"      ; CI passes the version of Directory.Build.props
 #endif
 #ifndef SourceDir
   #define SourceDir "..\build\publish"
@@ -19,21 +19,13 @@
 #define ProductKey "SOFTWARE\FilterPhone Desktop"
 #define ConsentKey "SOFTWARE\FilterPhone Desktop\Consent"
 
-; VersionInfoVersion (the binary file version) must be purely numeric (x.x.x.x), so strip any
-; pre-release suffix such as "-ci.7". AppVersion keeps the full value for display.
-#if Pos("-", AppVersion) > 0
-  #define NumericVersion Copy(AppVersion, 1, Pos("-", AppVersion) - 1)
-#else
-  #define NumericVersion AppVersion
-#endif
-
 [Setup]
 AppId={{3F7B9C2E-7A41-4D6E-9B2C-FE11A0C7D501}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-VersionInfoVersion={#NumericVersion}
+VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\FilterPhone Desktop
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -87,8 +79,8 @@ Filename: "{sys}\sc.exe"; Parameters: "description {#ServiceName} ""שירות �
 Filename: "{sys}\sc.exe"; Parameters: "failure {#ServiceName} reset= 86400 actions= restart/5000/restart/15000/restart/60000"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "failureflag {#ServiceName} 1"; Flags: runhidden waituntilterminated
 Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; BeforeInstall: RemoveOldVpn; Flags: runhidden waituntilterminated
-; 3. Offer to open the app so the user can join the service (or enter an activation code).
-Filename: "{app}\{#AppExe}"; Description: "פתיחת FilterPhone והצטרפות לשירות"; Flags: postinstall nowait skipifsilent
+; 3. Offer to open the app; on a new PC, so the user can join the service (or enter an activation code).
+Filename: "{app}\{#AppExe}"; Description: "{code:OpenText}"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
 ; Stop and remove our service, then restore everything it changed. Order matters: stop the service (so it stops
@@ -106,6 +98,7 @@ var
   ConsentPage: TInputOptionWizardPage;
   EditionOk: Boolean;
   EditionName: String;
+  Upgrade: Boolean;
 
 function GetWindowsEdition(): String;
 var
@@ -130,10 +123,19 @@ begin
   Result := (not RegQueryDWordValue(HKLM, '{#ConsentKey}', Name, Value)) or (Value <> 0);
 end;
 
+function OpenText(Param: String): String;
+begin
+  if Upgrade then
+    Result := 'פתיחת FilterPhone (ההרשמה וההגדרות נשמרו)'
+  else
+    Result := 'פתיחת FilterPhone והצטרפות לשירות';
+end;
+
 procedure InitializeWizard();
 begin
   EditionName := GetWindowsEdition();
   EditionOk := not IsHomeEdition();
+  Upgrade := RegValueExists(HKLM, '{#ProductKey}', 'Version');
 
   ConsentPage := CreateInputOptionPage(wpLicense,
     'מה FilterPhone עושה במחשב', 'הסינון פועל בתוך Google Chrome, בלי VPN',
@@ -281,17 +283,34 @@ begin
   RegDeleteValue(HKLM, '{#ConsentKey}', 'NetworkLock');
 end;
 
+// Upgrade in place: the running service must be gone before its files are replaced (fresh install: a no-op). The [Run]
+// section starts it again, so an upgrade needs no reboot.
+procedure StopTheService();
+var
+  I, ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  for I := 1 to 60 do
+  begin
+    Sleep(500);
+    if not Exec(ExpandConstant('{cmd}'), '/C sc query {#ServiceName} | findstr "RUNNING STOP_PENDING" >nul', '',
+                SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      exit;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  ResultCode: Integer;
+  Session: Integer;
 begin
   if CurStep = ssInstall then
   begin
-    // Upgrade in place: stop the running service first so its files can be replaced (fresh install: a no-op).
-    // This makes the automatic silent upgrade work without a reboot. The [Run] section starts it again.
-    Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(1500);
+    StopTheService();
     WriteConsent();
+    // "Update now" in the program: it closed itself, and the service opens it again in this Windows session.
+    Session := StrToIntDef(ExpandConstant('{param:REOPEN|0}'), 0);
+    if Session > 0 then
+      RegWriteDWordValue(HKLM, '{#ProductKey}', 'ReopenApp', Session);
     if (not EditionOk) and (not WizardSilent()) then      // the silent automatic upgrade must never wait for a click
       MsgBox('זוהתה מהדורת Windows Home. הסינון ב-Google Chrome (תמונות, אתרים ופרסומות) יפעל במלואו. ' +
              'במהדורה זו דפדפנים אחרים וחנות Microsoft לא נחסמים מראש, אלא נסגרים מיד כשהם נפתחים. ' +

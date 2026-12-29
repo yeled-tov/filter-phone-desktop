@@ -9,62 +9,67 @@
 
     <!-- ============================================== protection -->
     <TabItem Header="_מצב ההגנה" AutomationProperties.Name="מצב ההגנה">
-      <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel MaxWidth="680" Margin="0,12,0,12">
-          <Border Style="{StaticResource CardBorder}" Background="{StaticResource HeroGradient}" Padding="20,22">
-            <StackPanel>
-              <Grid Width="76" Height="76" HorizontalAlignment="Center">
-                <Ellipse Fill="{Binding StateTint}"/>
-                <Path Data="{Binding StateIcon}" Style="{StaticResource Icon}" Stroke="{Binding StateColor}" Width="42" Height="42" StrokeThickness="2.2"/>
-              </Grid>
-              <TextBlock Style="{StaticResource Title}" TextAlignment="Center" Margin="0,12,0,4" Text="{Binding StateTitle}"
-                         Foreground="{Binding StateColor}" AutomationProperties.LiveSetting="Polite"/>
-              <TextBlock TextAlignment="Center" FontSize="15" Text="{Binding LevelLine}" Margin="0,0,0,6"/>
-              <TextBlock TextAlignment="Center" Text="{Binding StateExplanation}"/>
-              <TextBlock TextAlignment="Center" Margin="0,6,0,0" Text="{Binding ServerMessage}"
-                         Visibility="{Binding HasServerMessage, Converter={StaticResource Visible}}"/>
-              <TextBlock TextAlignment="Center" Margin="0,8,0,0" FontWeight="SemiBold" Text="{Binding SetupNote}"
-                         Visibility="{Binding HasSetupNote, Converter={StaticResource Visible}}" AutomationProperties.LiveSetting="Polite"/>
-              <TextBlock Style="{StaticResource Hint}" TextAlignment="Center" Margin="0,10,0,0" Text="{Binding LastVerified}"/>
-              <TextBlock Style="{StaticResource Hint}" TextAlignment="Center" Text="{Binding DeviceLine}"/>
-            </StackPanel>
-          </Border>
-
-          <Border Style="{StaticResource CardBorder}">
-            <StackPanel>
-              <TextBlock Style="{StaticResource CardTitle}" Margin="0,0,0,8" Text="שכבות ההגנה — כל אחת נבדקת בנפרד"/>
-              <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <Grid Margin="0,7" AutomationProperties.Name="{Binding Accessible}" Focusable="True">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                      </Grid.ColumnDefinitions>
-                      <Ellipse Width="11" Height="11" Fill="{Binding Color}" VerticalAlignment="Top" Margin="0,5,12,0"/>
-                      <StackPanel Grid.Column="1">
-                        <TextBlock Text="{Binding Name}"/>
-                        <TextBlock Style="{StaticResource Hint}" Text="{Binding Detail}" Visibility="{Binding HasDetail, Converter={StaticResource Visible}}"/>
-                      </StackPanel>
-                      <TextBlock Grid.Column="2" Text="{Binding State}" Foreground="{Binding Color}" FontWeight="SemiBold" Margin="12,0,0,0"/>
-                    </Grid>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </StackPanel>
-          </Border>
-
+      <DockPanel>
+        <!-- Always visible, whatever the height of the window. -->
+        <StackPanel DockPanel.Dock="Bottom" MaxWidth="680" Margin="0,10,0,6">
+          <TextBlock Margin="2,0,2,8" Text="{Binding Message}" Visibility="{Binding HasMessage, Converter={StaticResource Visible}}"
+                     AutomationProperties.LiveSetting="Polite" FontWeight="SemiBold"/>
           <WrapPanel>
             <Button Style="{StaticResource FilledButton}" MinHeight="44" Margin="0,0,10,8" Command="{Binding VerifyCommand}">
               <TextBlock Text="בדיקת ההגנה עכשיו" Foreground="White" FontWeight="Bold"/>
             </Button>
             <Button Content="ייצוא דוח אבחון" Command="{Binding ExportCommand}"/>
           </WrapPanel>
-          <TextBlock Margin="2,6,2,0" Text="{Binding Message}" Visibility="{Binding HasMessage, Converter={StaticResource Visible}}"
-                     AutomationProperties.LiveSetting="Polite" FontWeight="SemiBold"/>
         </StackPanel>
-      </ScrollViewer>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel MaxWidth="680" Margin="0,10,0,0">
+            <Border Style="{StaticResource CardBorder}" Background="{StaticResource HeroGradient}" Padding="18,16">
+              <DockPanel>
+                <Grid Width="60" Height="60" Margin="0,0,16,0" VerticalAlignment="Top">
+                  <Ellipse Fill="{Binding StateTint}"/>
+                  <Path Data="{Binding StateIcon}" Style="{StaticResource Icon}" Stroke="{Binding StateColor}" Width="34" Height="34" StrokeThickness="2.2"/>
+                </Grid>
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Title}" Margin="0,0,0,2" Text="{Binding StateTitle}"
+                             Foreground="{Binding StateColor}" AutomationProperties.LiveSetting="Polite"/>
+                  <TextBlock FontSize="15" Text="{Binding LevelLine}" Margin="0,0,0,4"/>
+                  <TextBlock Text="{Binding StateExplanation}"/>
+                  <TextBlock Margin="0,6,0,0" Text="{Binding ServerMessage}"
+                             Visibility="{Binding HasServerMessage, Converter={StaticResource Visible}}"/>
+                  <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="{Binding SetupNote}"
+                             Visibility="{Binding HasSetupNote, Converter={StaticResource Visible}}" AutomationProperties.LiveSetting="Polite"/>
+                  <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0" Text="{Binding LastVerified}"/>
+                </StackPanel>
+              </DockPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBorder}" Margin="0">
+              <StackPanel>
+                <TextBlock Style="{StaticResource CardTitle}" Margin="0,0,0,8" Text="שכבות ההגנה — כל אחת נבדקת בנפרד"/>
+                <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Grid Margin="0,7" AutomationProperties.Name="{Binding Accessible}" Focusable="True">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="Auto"/>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Width="11" Height="11" Fill="{Binding Color}" VerticalAlignment="Top" Margin="0,5,12,0"/>
+                        <StackPanel Grid.Column="1">
+                          <TextBlock Text="{Binding Name}"/>
+                          <TextBlock Style="{StaticResource Hint}" Text="{Binding Detail}" Visibility="{Binding HasDetail, Converter={StaticResource Visible}}"/>
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="{Binding State}" Foreground="{Binding Color}" FontWeight="SemiBold" Margin="12,0,0,0"/>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
     </TabItem>
 
     <!-- ============================================== support -->
@@ -110,10 +115,10 @@
               <TextBlock Style="{StaticResource Title}" Text="FilterPhone למחשב"/>
               <TextBlock Margin="0,6,0,0" Text="{Binding Version}"/>
               <TextBlock Style="{StaticResource Hint}" Text="{Binding WindowsLine}"/>
-              <TextBlock Margin="0,10,0,0" Text="FilterPhone מתעדכן לבד: הוא בודק אם יש גרסה חדשה, מוריד אותה ברקע ומתקין אותה אוטומטית — בלי צורך להוריד מהאתר."/>
-              <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0" Text="{Binding UpdateState}" AutomationProperties.LiveSetting="Polite"/>
+              <TextBlock Margin="0,10,0,0" Text="התוכנה בודקת לבד אם יש גרסה חדשה. כשיש, מופיע למעלה הכפתור &quot;עדכון עכשיו&quot;: היא מורידה את העדכון, מתקינה אותו ונפתחת מחדש. ההרשמה וההגדרות נשמרות."/>
+              <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="{Binding Update.Status}" AutomationProperties.LiveSetting="Polite"/>
               <WrapPanel Margin="0,12,0,0">
-                <Button Content="בדיקת עדכונים עכשיו" Command="{Binding UpdateCommand}"/>
+                <Button Content="בדיקת עדכונים עכשיו" Command="{Binding Update.CheckCommand}"/>
               </WrapPanel>
             </StackPanel>
           </Border>

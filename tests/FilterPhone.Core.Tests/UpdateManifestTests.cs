@@ -33,6 +33,17 @@ public class UpdateManifestTests
         Assert.Null(UpdateManifest.Parse(Json("1.4.0", "https://example.com/s.exe", sha)));
 
     [Theory]
+    [InlineData("https://github.com/yeled-tov/filter-phone-desktop/releases/download/v1.0.2/FilterPhone-Desktop-Setup.exe", true)]
+    [InlineData("https://github.com/someone-else/filter-phone-desktop/releases/download/v1.0.2/FilterPhone-Desktop-Setup.exe", false)]
+    [InlineData("https://github.com/yeled-tov/filter-phone-desktop-copy/releases/download/v1.0.2/FilterPhone-Desktop-Setup.exe", false)]
+    [InlineData("https://github.com.example.com/yeled-tov/filter-phone-desktop/releases/download/v1.0.2/setup.exe", false)]
+    public void Accepts_only_an_installer_from_the_releases_of_the_same_repository(string url, bool ours)
+    {
+        var m = UpdateManifest.Parse(Json("1.0.2", url, Sha));
+        Assert.Equal(ours, m!.IsFrom(new Uri(ProductConfig.DefaultUpdateManifestUrl)));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("{")]
     [InlineData("[]")]
@@ -40,10 +51,11 @@ public class UpdateManifestTests
     public void Rejects_malformed_json(string json) => Assert.Null(UpdateManifest.Parse(json));
 
     [Theory]
-    [InlineData("1.4.0", "0.9.0", true)]
-    [InlineData("1.4.0", "0.9.0-ci.12", true)]     // pre-release suffix on the current version
-    [InlineData("0.9.0", "0.9.0", false)]          // same
-    [InlineData("0.8.0", "0.9.0", false)]          // older
+    [InlineData("1.0.1", "0.9.0-ci.56", true)]     // the numbers used before 1.0.1
+    [InlineData("1.0.2", "1.0.1", true)]
+    [InlineData("1.0.10", "1.0.9", true)]
+    [InlineData("1.0.1", "1.0.1", false)]          // same
+    [InlineData("1.0.1", "1.0.2", false)]          // older
     public void Compares_against_the_current_version(string feed, string current, bool newer)
     {
         var m = UpdateManifest.Parse(Json(feed, "https://example.com/s.exe", Sha));

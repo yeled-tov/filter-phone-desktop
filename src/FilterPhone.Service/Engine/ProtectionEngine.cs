@@ -71,7 +71,6 @@ internal sealed class ProtectionEngine(
     private DateTimeOffset _nextExtensionCheck = DateTimeOffset.MinValue;
     private DateTimeOffset? _extensionMissingSince;
     private DateTimeOffset? _lastVerified;
-    private DateTimeOffset? _pausedUntil;       // maintenance pause set in the dashboard; null = not paused
     private bool _stoodDown;                    // everything was already taken down for this pause
     private bool _synced;                       // the server answered since the service started
     private bool _oldVpnRemoved;                // nothing is left of a version that filtered through a VPN
@@ -84,25 +83,48 @@ internal sealed class ProtectionEngine(
     /// <summary>This PC is activated and protection is not paused.</summary>
     public bool Enforcing => _state.Enrolled && !Paused(DateTimeOffset.UtcNow);
 
-    private bool Paused(DateTimeOffset now) => _pausedUntil is { } until && now < until;
+    private bool Paused(DateTimeOffset now) => _state.PausedUntil is { } until && now < until;
 
     public void Wake() => _wake.Release();
 
     // ------------------------------------------------------------------ loop
 
+    /// <summary>
+    /// Reads who this PC is before anything else starts, the pipe to the program included: a PC that is registered must
+    /// never be shown as new, not even in the first seconds after an update.
+    /// </summary>
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                SecureDirectory.EnsureAll();
+                _state = MachineState.Load();
+                if (string.IsNullOrEmpty(_state.DeviceUid))
+                {
+                    _state.DeviceUid = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+                    _state.Save();
+                }
+                break;
+            }
+            catch (Exception e) when (attempt < 10 && e is IOException or UnauthorizedAccessException)
+            {
+                log.LogWarning(e, "The saved state cannot be read yet; trying again");
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        Publish();
+        await base.StartAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        SecureDirectory.EnsureAll();
-        _state = MachineState.Load();
-        if (string.IsNullOrEmpty(_state.DeviceUid))
-        {
-            _state.DeviceUid = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-            _state.Save();
-        }
         NetworkChange.NetworkAddressChanged += (_, _) => Wake();
         NetworkChange.NetworkAvailabilityChanged += (_, _) => Wake();
         log.LogInformation("FilterPhone service {Version} started on {Edition} build {Build}", ProductConfig.Version,
             WindowsInfo.EditionId, WindowsInfo.Build);
+        UserSession.ReopenAppAfterUpdate(log);
 
         var lastWall = DateTimeOffset.UtcNow;
         while (!ct.IsCancellationRequested)
@@ -164,7 +186,7 @@ internal sealed class ProtectionEngine(
 
         // Maintenance pause (set by the administrator in the dashboard): stand everything down — no component
         // stays active. Keep talking to the server so we learn when it is resumed; and the PC re-arms on its own
-        // at _pausedUntil even if it never hears back, so a pause can never become permanent.
+        // at PausedUntil even if it never hears back, so a pause can never become permanent.
         if (Paused(now))
         {
             await StandDownForPauseAsync(ct).ConfigureAwait(false);
@@ -410,7 +432,7 @@ internal sealed class ProtectionEngine(
             var hb = await api.HeartbeatAsync(token, BuildHeartbeat(), ct).ConfigureAwait(false);
             _state.PolicyVersion = hb.PolicyVersion ?? _state.PolicyVersion;
             _state.ServerStatus = hb.Status.Length > 0 ? hb.Status : _state.ServerStatus;
-            _pausedUntil = hb.PausedUntil;      // maintenance pause from the dashboard (null once resumed/expired)
+            _state.PausedUntil = hb.PausedUntil;      // maintenance pause from the dashboard (null once resumed/expired)
             ApplyServerControls(hb);
             _state.Save();
             var serverInterval = TimeSpan.FromSeconds(Math.Max(1, Math.Min(hb.IntervalSeconds, _state.HeartbeatIntervalSeconds)));
@@ -736,6 +758,11 @@ internal sealed class ProtectionEngine(
     {
         var reg = _state.Registration;
         var now = DateTimeOffset.UtcNow;
+        if (reg is null && now >= _nextRegistrationCheck && SecretStore.Get(SecretStore.Token) is { } kept)
+        {
+            await RestoreRegistrationAsync(kept, now, ct).ConfigureAwait(false);
+            return;
+        }
         if (reg is not { Status: "pending" } || now < _nextRegistrationCheck)
         {
             return;
@@ -777,6 +804,33 @@ internal sealed class ProtectionEngine(
             log.LogInformation("Registration check failed ({Kind}); retrying", e.Kind);
         }
         _state.Save();
+    }
+
+    /// <summary>
+    /// The saved state was lost (a damaged file) but this PC's token is still here: the server knows the PC, so the
+    /// customer is not asked to register again.
+    /// </summary>
+    private async Task RestoreRegistrationAsync(string token, DateTimeOffset now, CancellationToken ct)
+    {
+        _nextRegistrationCheck = now + TimeSpan.FromMinutes(1);
+        using var api = CreateApi();
+        try
+        {
+            var device = await api.GetDeviceAsync(token, ct).ConfigureAwait(false);
+            if (device.Status == "active")
+            {
+                log.LogWarning("The saved state was lost; the registration was restored from the server");
+                CompleteApproval(device);
+            }
+        }
+        catch (ApiException e) when (e.Kind == ApiErrorKind.Unauthorized)
+        {
+            SecretStore.Delete(SecretStore.Token);      // removed on the server: a new registration is needed
+        }
+        catch (ApiException e)
+        {
+            log.LogInformation("Restoring the registration: {Kind}; retrying", e.Kind);
+        }
     }
 
     private void CompleteApproval(DeviceInfo device)
@@ -905,7 +959,7 @@ internal sealed class ProtectionEngine(
         _snapshot = new ProtectionSnapshot
         {
             Overall = paused ? OverallState.Paused : ProtectionEvaluator.Evaluate(checks, ctx),
-            PausedUntil = paused ? _pausedUntil : null,
+            PausedUntil = paused ? _state.PausedUntil : null,
             Checks = checks,
             DeviceId = _state.DeviceId,
             DeviceName = _state.DeviceName,
