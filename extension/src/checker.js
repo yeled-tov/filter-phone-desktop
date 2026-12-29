@@ -193,7 +193,7 @@ async function checkScene({ image: source, level }) {
   const image = await createImageBitmap(source);
   try {
     const { female, nsfw } = await scoresOf(image, true);
-    return { v: nsfw >= SETTINGS.nsfw || (level < 3 && female >= SETTINGS.femaleStrict) ? "blocked" : "clean" };
+    return { v: nsfw >= SETTINGS.sureNsfw || (level < 3 && female >= SETTINGS.femaleStrict) ? "blocked" : "clean" };
   } finally {
     image.close();
   }

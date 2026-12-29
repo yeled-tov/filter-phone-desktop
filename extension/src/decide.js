@@ -14,12 +14,14 @@ export const SETTINGS = Object.freeze({
   femaleStrict: 0.8, // P(a woman in the picture) at or above this: a woman, final
   femaleCheck: 0.17, // below this: no woman, final; in between the faces decide
   female: 0.45, // in between and no face found
-  immodest: 0.38, // P(immodest dress) at or above this: blocked at level 2
-  nsfw: 0.3, // P(nudity) at or above this: blocked at every level (the server also has a body-parts detector)
+  // For these two the small model is less sure than the server's, so on this computer they block earlier than there.
+  immodest: 0.25, // P(immodest dress) at or above this: blocked at level 2
+  nsfw: 0.15, // P(nudity) at or above this: blocked at every level
   faceThreshold: 0.7, // YuNet score
   minFace: 16, // px, smallest face side counted (in the 640 letterbox)
   femaleFace: 0.5, // P(female) of a face at or above this: a woman
-  sureFemale: 0.8, // the same for a video frame
+  sureFemale: 0.8, // the same for a video frame (one wrong frame blurs the whole video)
+  sureNsfw: 0.3, // and nudity in a video frame
   margin: 0.25, // crop margin around the face, per side, as a share of its size
   minSide: 24, // px: pictures whose shorter side is smaller are icons, not checked (the server's MIN_SIDE)
   classifierSize: 160, // the gender model's input

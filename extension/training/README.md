@@ -23,7 +23,17 @@ matrix products, per channel. The server's classifier itself is not in this repo
 
 Measured (`order.py`) on 3,086 held-out Open Images photos and 360 COCO photos, level 1:
 
-@@TABLE@@
+| | Open Images: with a woman, blocked | only men, blocked | no people, blocked | COCO: woman / men / none |
+|---|---|---|---|---|
+| faces only | 71.4% | 10.7% | 1.5% | 72.5% / 8.3% / 1.7% |
+| **the extension** | **84.3%** | 18.7% | 0.4% | **87.5%** / 16.7% / 1.7% |
+| the server's model in its place (144 MB, until 0.3.0) | 88.9% | 15.7% | 1.5% | 96.7% / 11.7% / 1.7% |
+
+"A woman in the picture", AUC on 2,000 other held-out photos: 0.933 (the server's model: 0.957; an earlier MobileNetV4 of
+our own: 0.86). For immodest dress and nudity it agrees with the server less (74% and 68% of what the server marks), so its
+limits for these are stricter than the server's. That is the price of a light package, and why the server is asked first.
+
+In Chrome (WASM, 3 threads): 11 new photos in 0.8 s, 1.5 s when the models must be loaded first.
 
 # The face models
 

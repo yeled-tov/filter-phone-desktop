@@ -16,7 +16,7 @@ export const MODELS = [
     // Is there a woman, immodest dress, nudity: the whole picture (training/scene_train.py).
     file: "scene.onnx",
     from: "models/scene_vitxs_224.onnx",
-    sha256: "SCENE_SHA",
+    sha256: "ab769099ddfb451ec87dd4a0dd7ed2e12ba19fa377edce3d91f5f987c0149175",
   },
   {
     // Where the faces are: YuNet, OpenCV Zoo (MIT): face_detection_yunet_2023mar.onnx (SHA-256 8f2383e4…, from
