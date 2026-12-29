@@ -329,7 +329,7 @@
    "id": "block_copilot",
    "group": "windows",
    "title": "חסימת Copilot",
-   "desc": "העוזר של Microsoft (Copilot), שיכול ליצור ולהציג תמונות — מכובה.",
+   "desc": "העוזר החכם של Microsoft, שיכול ליצור ולהציג תמונות — מכובה.",
    "default": false
   },
   {
