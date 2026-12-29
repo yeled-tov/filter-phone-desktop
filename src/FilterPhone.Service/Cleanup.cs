@@ -43,13 +43,14 @@ internal static class Cleanup
         // file was lost.
         failures += Step(log, "ad blocking extension", () => AdBlockEnforcer.RemoveAll(state, force: true));
         failures += Step(log, "picture filter extension", () => FilterExtensionEnforcer.RemoveAll(state, force: true));
+        failures += Step(log, "sites installed as programs", () => FilterPhone.Service.Store.SiteApps.RemoveAll());
         failures += Step(log, "optional Windows blocks", () => DesktopExtrasEnforcer.RemoveAll(state));
         failures += await StepAsync(log, "browser restriction",
             () => new ChromeOnlyEnforcer(loggers.CreateLogger<ChromeOnlyEnforcer>()).RemoveAsync(state, CancellationToken.None)).ConfigureAwait(false);
         failures += Step(log, "secrets and state", () =>
         {
             SecretStore.DeleteAll();
-            foreach (var f in new[] { Paths.StateFile, Paths.AppLockerPolicyFile, Paths.ProbeExecutable })
+            foreach (var f in new[] { Paths.StateFile, Paths.AppLockerPolicyFile, Paths.ProbeExecutable, Paths.ArticlesFile })
             {
                 if (File.Exists(f))
                 {

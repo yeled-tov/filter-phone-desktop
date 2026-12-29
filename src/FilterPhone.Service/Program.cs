@@ -106,6 +106,8 @@ builder.Services.AddSingleton<ChromeOnlyEnforcer>();
 builder.Services.AddSingleton<FilterPhone.Service.Infrastructure.UpdateStatus>();
 builder.Services.AddSingleton<FilterPhone.Service.Update.UpdateManager>();
 builder.Services.AddSingleton<ProtectionEngine>();
+builder.Services.AddSingleton<FilterPhone.Service.Store.AppStore>();
+builder.Services.AddSingleton<ArticleStore>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ProtectionEngine>());
 builder.Services.AddHostedService(sp =>
 {
@@ -113,6 +115,7 @@ builder.Services.AddHostedService(sp =>
     return new BrowserWatchdog(sp.GetRequiredService<ILogger<BrowserWatchdog>>(), () => engine.Enforcing);
 });
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FilterPhone.Service.Update.UpdateManager>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FilterPhone.Service.Store.AppStore>());
 builder.Services.AddHostedService<PipeServer>();
 
 await builder.Build().RunAsync().ConfigureAwait(false);

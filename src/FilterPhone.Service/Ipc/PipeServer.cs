@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 using FilterPhone.Core.Api;
 using FilterPhone.Core.Ipc;
 using FilterPhone.Service.Engine;
+using FilterPhone.Service.Infrastructure;
+using FilterPhone.Service.Store;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -18,7 +20,8 @@ namespace FilterPhone.Service.Ipc;
 /// first-time enrolment, verification, reconnect and a redacted diagnostic report. Every request is parsed
 /// strictly, size-limited and rate-limited; file paths are never accepted from the client.
 /// </summary>
-internal sealed partial class PipeServer(ILogger<PipeServer> log, ProtectionEngine engine, FilterPhone.Service.Update.UpdateManager updates) : BackgroundService
+internal sealed partial class PipeServer(ILogger<PipeServer> log, ProtectionEngine engine, FilterPhone.Service.Update.UpdateManager updates,
+    AppStore store, ArticleStore articles) : BackgroundService
 {
     private const int MaxInstances = 4;
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -26,6 +29,7 @@ internal sealed partial class PipeServer(ILogger<PipeServer> log, ProtectionEngi
     private readonly RateLimiter _verifyLimit = new(4, TimeSpan.FromMinutes(1));
     private readonly RateLimiter _removalLimit = new(5, TimeSpan.FromMinutes(10));
     private readonly RateLimiter _registerLimit = new(3, TimeSpan.FromMinutes(10));
+    private readonly RateLimiter _storeLimit = new(20, TimeSpan.FromMinutes(1));
     private readonly RateLimiter _catalogLimit = new(10, TimeSpan.FromMinutes(1));
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -216,6 +220,27 @@ internal sealed partial class PipeServer(ILogger<PipeServer> log, ProtectionEngi
                 IpcProtocol.RejectUnknownArgs(req.Args);
                 updates.CheckNow();
                 return Ok(req, Snapshot(engine.Snapshot));
+
+            case IpcProtocol.Commands.Articles:
+                IpcProtocol.RejectUnknownArgs(req.Args);
+                return Ok(req, await articles.ReadAsync(ct).ConfigureAwait(false));
+
+            case IpcProtocol.Commands.Store:
+                IpcProtocol.RejectUnknownArgs(req.Args);
+                return Ok(req, JsonSerializer.SerializeToNode(store.Status(), JsonOptions));
+
+            case IpcProtocol.Commands.StoreInstall:
+            case IpcProtocol.Commands.StoreRemove:
+                {
+                    IpcProtocol.RejectUnknownArgs(req.Args, "id");
+                    var id = IpcProtocol.OptionalString(req.Args, "id", 40, OptionIdPattern()) ?? throw new InvalidDataException("id is required");
+                    if (!_storeLimit.Allow())
+                    {
+                        return Error(req, IpcProtocol.Errors.RateLimited, null);
+                    }
+                    var done = req.Command == IpcProtocol.Commands.StoreInstall ? store.Install(id) : store.Remove(id);
+                    return done ? Ok(req, JsonSerializer.SerializeToNode(store.Status(), JsonOptions)) : Error(req, IpcProtocol.Errors.BadRequest, null);
+                }
 
             case IpcProtocol.Commands.AuthorizeRemoval:
                 {

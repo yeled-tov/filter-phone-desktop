@@ -65,6 +65,12 @@ public sealed record DesktopControls(bool ChromeOnly, bool BlockStore, IReadOnly
     /// </summary>
     public bool BlockAds { get; init; } = true;
 
+    /// <summary>FilterPhone's own store of programs (server: app_store). On unless the dashboard turned it off.</summary>
+    public bool AppStore { get; init; } = true;
+
+    /// <summary>The sites of the store that are blocked on this PC anyway, and so are not offered (server: store_off).</summary>
+    public IReadOnlyList<string> StoreOff { get; init; } = [];
+
     /// <summary>
     /// This PC's own filtering DNS address (server: windows.dns.template), already checked to be
     /// on the product's API host (<see cref="Network.SecureDns.IsValidTemplate"/>); null when not sent or not valid.

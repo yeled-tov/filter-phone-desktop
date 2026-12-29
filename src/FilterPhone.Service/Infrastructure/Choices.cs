@@ -24,6 +24,19 @@ internal static class Choices
     /// <summary>Ad blocking in Chrome (an extension): on unless the dashboard turned it off.</summary>
     public static bool BlockAds => ReadBool("BlockAds", defaultValue: true);
 
+    /// <summary>FilterPhone's own store of programs: on unless the dashboard turned it off.</summary>
+    public static bool AppStore => ReadBool("AppStore", defaultValue: true);
+
+    /// <summary>The store's sites that are blocked on this PC anyway.</summary>
+    public static IReadOnlyList<string> StoreOff
+    {
+        get
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(ServerKey);
+            return key?.GetValue("StoreOff") is string[] off ? off : [];
+        }
+    }
+
     /// <summary>
     /// This PC's own filtering DNS address (from the server); null until the server sent one.
     /// Checked again on every read, so only an address on the product's API host is ever given to Chrome.
@@ -93,6 +106,8 @@ internal static class Choices
             Put(name, controls.Extra(name));
         }
         Put("BlockAds", controls.BlockAds);
+        Put("AppStore", controls.AppStore);
+        key.SetValue("StoreOff", controls.StoreOff.ToArray(), Microsoft.Win32.RegistryValueKind.MultiString);
         // An older server sends no DNS address: keep the last one (it stays valid for this PC).
         if (controls.DnsTemplate is { } dns && key.GetValue("DnsTemplate") as string != dns)
         {

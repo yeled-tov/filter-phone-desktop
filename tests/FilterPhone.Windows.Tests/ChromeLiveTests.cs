@@ -7,8 +7,10 @@ using System.Text.Json;
 using FilterPhone.Core;
 using FilterPhone.Core.Api;
 using FilterPhone.Core.Policy;
+using FilterPhone.Core.Store;
 using FilterPhone.Service.Infrastructure;
 using FilterPhone.Service.Policy;
+using FilterPhone.Service.Store;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FilterPhone.Windows.Tests;
@@ -106,6 +108,35 @@ public sealed class ChromeLiveTests : IDisposable
         SecureDnsEnforcer.Apply(_state, "https://127.0.0.1:9/dns-query/1-aaaaaaaaaaaaaaaaaaaaaaaaaa");
         port = await FollowAsync(port);
         await Until("Chrome asks only our DNS address", 40, () => OpenAsync(port, "https://www.iana.org/"), NoSuchName);
+    }
+
+    /// <summary>On an ordinary PC (no company, no domain) Chrome installs the store's sites as programs by itself.</summary>
+    [Fact]
+    [Trait("Category", "Store")]
+    public async Task A_site_of_the_store_becomes_a_program_with_an_icon_on_the_desktop()
+    {
+        var apps = new[] { "sefaria", "chatgpt", "gmail" }.Select(id => StoreCatalog.Find(id)!).ToList();
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        var before = Directory.GetFiles(desktop);
+        try
+        {
+            apps.ForEach(SiteApps.Add);
+            await StartChromeAsync();
+            var programs = Path.Combine(_profile, "Default", "Web Applications", "Manifest Resources");
+            await Until("Chrome installed the sites", 90,
+                () => Task.FromResult((Directory.Exists(programs) ? Directory.GetDirectories(programs).Length : 0).ToString(CultureInfo.InvariantCulture)), "3");
+            await Until("their icons are on the desktop", 60,
+                () => Task.FromResult((Directory.GetFiles(desktop, "*.lnk").Except(before).Count()).ToString(CultureInfo.InvariantCulture)), "3");
+        }
+        finally
+        {
+            Console.WriteLine("Desktop: " + string.Join(" | ", Directory.GetFiles(desktop).Except(before).Select(Path.GetFileName)));
+            apps.ForEach(SiteApps.Remove);
+            foreach (var icon in Directory.GetFiles(desktop, "*.lnk").Except(before))
+            {
+                File.Delete(icon);
+            }
+        }
     }
 
     /// <summary>What the service does after a change: Windows announces it, or the open Chrome is closed and opened again.</summary>

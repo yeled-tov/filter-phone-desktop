@@ -36,8 +36,18 @@ public static partial class IpcProtocol
         /// <summary>Asks the service to check for an update now (the automatic check runs on its own schedule too).</summary>
         public const string CheckUpdate = "check_update";
 
+        /// <summary>The articles of the home screen (from the server, kept by the service).</summary>
+        public const string Articles = "articles";
+        /// <summary>The store's programs and how each one is on this PC.</summary>
+        public const string Store = "store";
+        /// <summary>Installs or updates one program of the store's fixed list, by its id.</summary>
+        public const string StoreInstall = "store_install";
+        /// <summary>Removes a site that the store installed as a program (programs are removed in Windows' settings).</summary>
+        public const string StoreRemove = "store_remove";
+
         public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
-            { Status, Enroll, Verify, Diagnostics, AuthorizeRemoval, Catalog, Register, CancelRegistration, CheckUpdate };
+            { Status, Enroll, Verify, Diagnostics, AuthorizeRemoval, Catalog, Register, CancelRegistration, CheckUpdate,
+                Articles, Store, StoreInstall, StoreRemove };
     }
 
     public static class Errors

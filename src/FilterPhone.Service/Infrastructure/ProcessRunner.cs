@@ -11,7 +11,11 @@ internal sealed record ProcessResult(int ExitCode, string StdOut, string StdErr)
 /// </summary>
 internal static class ProcessRunner
 {
-    public static async Task<ProcessResult> RunAsync(string exe, IEnumerable<string> args, TimeSpan timeout, CancellationToken ct)
+    /// <param name="capture">
+    /// False for other makers' installers: they may leave a program running that keeps the output open, and waiting for
+    /// its end would never finish.
+    /// </param>
+    public static async Task<ProcessResult> RunAsync(string exe, IEnumerable<string> args, TimeSpan timeout, CancellationToken ct, bool capture = true)
     {
         if (!Path.IsPathFullyQualified(exe))
         {
@@ -21,10 +25,10 @@ internal static class ProcessRunner
         {
             UseShellExecute = false,
             CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
+            RedirectStandardOutput = capture,
+            RedirectStandardError = capture,
+            StandardOutputEncoding = capture ? Encoding.UTF8 : null,
+            StandardErrorEncoding = capture ? Encoding.UTF8 : null,
             WorkingDirectory = Paths.System32,
         };
         foreach (var a in args)
@@ -33,8 +37,8 @@ internal static class ProcessRunner
         }
         using var p = new Process { StartInfo = psi };
         p.Start();
-        var stdout = p.StandardOutput.ReadToEndAsync(ct);
-        var stderr = p.StandardError.ReadToEndAsync(ct);
+        var stdout = capture ? p.StandardOutput.ReadToEndAsync(ct) : Task.FromResult(string.Empty);
+        var stderr = capture ? p.StandardError.ReadToEndAsync(ct) : Task.FromResult(string.Empty);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
         try

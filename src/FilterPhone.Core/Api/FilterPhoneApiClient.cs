@@ -200,6 +200,9 @@ public sealed partial class FilterPhoneApiClient : IDisposable
             controls = new DesktopControls(Json.Bool(w, "chrome_only") ?? true, Json.Bool(w, "block_store") ?? true, extras)
             {
                 BlockAds = Json.Bool(w, "block_ads") ?? true,
+                AppStore = Json.Bool(w, "app_store") ?? true,
+                StoreOff = w.TryGetProperty("store_off", out var off) && off.ValueKind == JsonValueKind.Array
+                    ? [.. off.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Where(Catalog.IsOptionId).Take(100)] : [],
                 DnsTemplate = dns,
                 Chrome = w.TryGetProperty("chrome", out var c) && c.ValueKind == JsonValueKind.Object ? ChromeFilter.Parse(c, _base) : null,
             };
@@ -261,6 +264,18 @@ public sealed partial class FilterPhoneApiClient : IDisposable
             var bytes = await res.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             return Network.SecureDns.Answers(bytes, id) ?? throw new ApiException(ApiErrorKind.InvalidResponse, (int)res.StatusCode, null);
         }
+    }
+
+    // ------------------------------------------------------------------ articles
+
+    /// <summary>
+    /// The articles of the home screen, as the server's JSON; null when <paramref name="rev"/> (of the kept copy) is still
+    /// the newest.
+    /// </summary>
+    public async Task<string?> GetArticlesAsync(string rev, CancellationToken ct)
+    {
+        using var doc = await SendAsync(HttpMethod.Get, "/v1/articles?rev=" + Uri.EscapeDataString(rev), null, null, ct).ConfigureAwait(false);
+        return doc.RootElement.TryGetProperty("articles", out var a) && a.ValueKind == JsonValueKind.Array ? doc.RootElement.GetRawText() : null;
     }
 
     // ------------------------------------------------------------------ transport

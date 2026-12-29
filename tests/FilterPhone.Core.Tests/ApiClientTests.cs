@@ -243,7 +243,7 @@ public class ApiClientTests
 
         Assert.Null(await Read(""));                              // an older server
         var all = await Read(", \"chrome\": {\"server\": \"https://" + Base.Host + "\", \"token\": \"" + token + "\", \"level\": 2, " +
-            "\"images\": \"filter\", \"video\": \"allow\", \"web\": \"clean\", \"shorts\": \"block\", \"googleImages\": \"block\"}");
+            "\"images\": \"filter\", \"video\": \"allow\", \"youtube\": \"filtered\", \"web\": \"clean\", \"shorts\": \"block\", \"googleImages\": \"block\"}");
         Assert.Equal(2, all!.Level);
         Assert.Equal(ChromeFilter.TextNames.Order(), all.Text.Keys.Order());
         Assert.Equal(("https://" + Base.Host, token, "allow", "clean"), (all.Text["server"], all.Text["token"], all.Text["video"], all.Text["web"]));
@@ -253,6 +253,29 @@ public class ApiClientTests
             "\"video\": \"off\", \"web\": 3, \"images\": \"hide\"}");
         Assert.Null(bad!.Level);
         Assert.Equal(["images"], bad.Text.Keys);
+    }
+
+    [Theory]
+    [InlineData("", true, "")]                                                       // an older server
+    [InlineData(", \"app_store\": false, \"store_off\": []", false, "")]
+    [InlineData(", \"app_store\": true, \"store_off\": [\"chatgpt\", 3, \"../x\", \"gemini\"]", true, "chatgpt,gemini")]
+    public async Task Heartbeat_reads_whether_the_store_is_on_and_what_it_leaves_out(string sent, bool on, string off)
+    {
+        var handler = new FakeHandler((_, _) => FakeHandler.Json(HttpStatusCode.OK,
+            "{\"status\": \"active\", \"interval_s\": 900, \"windows\": {\"chrome_only\": true" + sent + "}}"));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        var r = await client.HeartbeatAsync("tok", new HeartbeatReport { AppVersion = "1", DeviceUid = "0123456789abcdef" }, default);
+        Assert.Equal((on, off), (r.Controls!.AppStore, string.Join(',', r.Controls.StoreOff)));
+    }
+
+    [Fact]
+    public async Task Articles_are_downloaded_only_when_the_list_changed()
+    {
+        var handler = new FakeHandler((request, _) => FakeHandler.Json(HttpStatusCode.OK,
+            request.RequestUri!.Query == "?rev=abc" ? "{\"rev\": \"abc\"}" : "{\"rev\": \"abc\", \"articles\": [{\"id\": \"d1\"}]}"));
+        using var client = new FilterPhoneApiClient(Base, handler);
+        Assert.Contains("d1", await client.GetArticlesAsync("", default), StringComparison.Ordinal);
+        Assert.Null(await client.GetArticlesAsync("abc", default));
     }
 
     [Fact]

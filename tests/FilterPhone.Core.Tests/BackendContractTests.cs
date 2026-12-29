@@ -95,6 +95,21 @@ public sealed class BackendContractTests : IDisposable
     }
 
     [Fact]
+    public async Task The_articles_and_the_store_of_the_program()
+    {
+        var json = await _client.GetArticlesAsync("", default);
+        var library = FilterPhone.Core.Articles.ArticleLibrary.Parse(json!);
+        Assert.True(library.Daily.Count > 50 && library.Weekly.Count > 10, $"{library.Daily.Count} daily, {library.Weekly.Count} weekly");
+        using var doc = System.Text.Json.JsonDocument.Parse(json!);
+        Assert.Null(await _client.GetArticlesAsync(doc.RootElement.GetProperty("rev").GetString()!, default));
+
+        var r = await _client.EnrollAsync(_info.Code, "Store", Uid(), default);
+        var hb = await _client.HeartbeatAsync(r.Token, new HeartbeatReport { AppVersion = ProductConfig.Version, DeviceUid = Uid() }, default);
+        Assert.True(hb.Controls!.AppStore);
+        Assert.All(hb.Controls.StoreOff, id => Assert.NotNull(FilterPhone.Core.Store.StoreCatalog.Find(id)?.Address));
+    }
+
+    [Fact]
     public async Task Server_records_the_windows_platform()
     {
         var r = await _client.EnrollAsync(_info.Code, "Platform check", Uid(), default);

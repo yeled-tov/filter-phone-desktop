@@ -33,7 +33,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
   # The exact commit of yeled-tov/filterphone the API contract tests run against.
-  FILTERPHONE_BACKEND_COMMIT: "a64c6f4169700bd499f616e107c0c24f43c51b03"
+  FILTERPHONE_BACKEND_COMMIT: "940ed2b99cea8d17635c0fb9d0eed22b325bf94f"
   # Only to test the upgrade from the versions that had a VPN: our installer does not contain it.
   WIREGUARD_VERSION: "1.1.1"
   WIREGUARD_SHA256: "7bfed60ad61b785c914b38b61555a975488e1d3ec472dbfb2fcdf498fca75242"
@@ -172,7 +172,7 @@ jobs:
       - name: Windows platform tests (elevated)
         shell: pwsh
         run: >
-          dotnet test tests/FilterPhone.Windows.Tests -c Release --no-build
+          dotnet test tests/FilterPhone.Windows.Tests -c Release --no-build --filter "Category!=Store"
           --logger "trx;LogFileName=windows.trx" --logger "console;verbosity=normal" --results-directory artifacts/test-results
 
       # ----- Publish the service and the app (self-contained) -----
