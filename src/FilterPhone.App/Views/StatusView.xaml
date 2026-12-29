@@ -43,13 +43,13 @@
               </DockPanel>
             </Border>
 
-            <Border Style="{StaticResource CardBorder}" Margin="0">
+            <Border Style="{StaticResource CardBorder}" Margin="0" Padding="20,14">
               <StackPanel>
                 <TextBlock Style="{StaticResource CardTitle}" Margin="0,0,0,8" Text="שכבות ההגנה — כל אחת נבדקת בנפרד"/>
                 <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                      <Grid Margin="0,7" AutomationProperties.Name="{Binding Accessible}" Focusable="True">
+                      <Grid Margin="0,5" AutomationProperties.Name="{Binding Accessible}" Focusable="True">
                         <Grid.ColumnDefinitions>
                           <ColumnDefinition Width="Auto"/>
                           <ColumnDefinition Width="*"/>

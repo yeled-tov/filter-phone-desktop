@@ -121,7 +121,7 @@ jobs:
 
       - name: Install the backend contract harness dependencies
         shell: pwsh
-        run: python -m pip install --quiet fastapi "uvicorn[standard]" pydantic argon2-cffi "redis>=5" fakeredis pillow segno cryptography numpy
+        run: python -m pip install --quiet fastapi "uvicorn[standard]" pydantic argon2-cffi "redis>=5" fakeredis pillow segno cryptography numpy tzdata
 
       # The harness and the contract tests run in one step so the harness is guaranteed alive, and we poll
       # the real HTTP port (not just the info file) so the server is actually listening before testing.

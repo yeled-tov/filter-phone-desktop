@@ -8,7 +8,7 @@
         Language="he-IL"
         FontFamily="Segoe UI"
         Foreground="{StaticResource Ink}"
-        Width="760" Height="860" MinWidth="560" MinHeight="420"
+        Width="760" Height="720" MinWidth="560" MinHeight="420"
         Background="{StaticResource Page}"
         WindowStartupLocation="Manual"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
