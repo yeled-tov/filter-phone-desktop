@@ -89,6 +89,7 @@ public sealed record ChromeFilter
         ["web"] = ["", "essential", "clean", "shopping"],
         ["shorts"] = ["allow", "block"],
         ["googleImages"] = ["allow", "block"],
+        ["youtube"] = ["allow", "filtered", "block"],
     };
 
     /// <summary>The names of the text settings (extension/schema.json), the server's address and key first.</summary>

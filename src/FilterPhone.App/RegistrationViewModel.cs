@@ -180,6 +180,7 @@ public sealed class RegistrationViewModel : Bindable
 
     // Asked as "how do videos play" and not as separate switches.
     private const string VideoOff = "video_off", VideoOpen = "video_open";
+    private const string YouTubeOff = "youtube", YouTubeFiltered = "youtube_filtered";
 
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
     private readonly ServiceSender _send;
@@ -230,6 +231,8 @@ public sealed class RegistrationViewModel : Bindable
         [new("פרטים"), new("תמונות"), new("אתרים"), new("חסימות"), new("שליחה")];
     public ObservableCollection<LevelItem> Levels { get; } = [];
     public ObservableCollection<ChoiceItem> Video { get; } = [];
+
+    public ObservableCollection<ChoiceItem> YouTube { get; } = [];
     public ObservableCollection<ChoiceItem> WebLevels { get; } = [];
     public ObservableCollection<SettingItem> ChromeSettings { get; } = [];
     public ObservableCollection<SettingItem> WindowsSettings { get; } = [];
@@ -263,6 +266,7 @@ public sealed class RegistrationViewModel : Bindable
     public bool IsSummary => Step == SummaryStep && CatalogReady;
     public bool ShowCatalogWait => Step > DetailsStep && !CatalogReady;
     public bool HasVideo => Video.Count > 0;
+    public bool HasYouTube => YouTube.Count > 0;
     public bool HasWeb => WebLevels.Count > 0;
     public bool HasChromeSettings => ChromeSettings.Count > 0;
     public bool HasWindowsSettings => WindowsSettings.Count > 0;
@@ -304,6 +308,7 @@ public sealed class RegistrationViewModel : Bindable
     public LevelItem? SelectedLevel => Levels.FirstOrDefault(l => l.IsSelected);
     public string LevelSummary => SelectedLevel is { } l ? $"{l.Title} — {l.Summary}" : "—";
     public string VideoSummary => Video.FirstOrDefault(v => v.IsSelected) is { } v ? "סרטונים: " + v.Title : string.Empty;
+    public string YouTubeSummary => YouTube.FirstOrDefault(v => v.IsSelected) is { } y ? "יוטיוב: " + y.Title : string.Empty;
     public string WebSummary => WebLevels.FirstOrDefault(w => w.IsSelected) is { } w ? w.Title + (w.HasSummary ? " — " + w.Summary : "") : "—";
     public bool HasNoBlocks => SelectedTitles.Count == 0;
     public bool HasEmail => Email.Trim().Length > 0;
@@ -371,6 +376,7 @@ public sealed class RegistrationViewModel : Bindable
         var web = again ? SelectedWeb : _prefillWeb;
         var desktop = again ? DesktopChoices() : _prefillDesktop;
         var video = selected.Contains(VideoOff) ? "block" : desktop.GetValueOrDefault(VideoOpen) ? "allow" : "filter";
+        var youtube = YouTubeOf(selected);
         _catalog = catalog;
 
         Levels.Clear();
@@ -393,6 +399,7 @@ public sealed class RegistrationViewModel : Bindable
         }
 
         Fill(Video, catalog.Video, video, nameof(VideoSummary));
+        Fill(YouTube, catalog.YouTube, youtube, nameof(YouTubeSummary));
         Fill(WebLevels, catalog.WebLevels, web, nameof(WebSummary));
         ChromeSettings.Clear();
         WindowsSettings.Clear();
@@ -403,7 +410,7 @@ public sealed class RegistrationViewModel : Bindable
             (s.Group == "windows" ? WindowsSettings : ChromeSettings).Add(item);
         }
 
-        var options = catalog.ForPc.Where(o => o.Id != VideoOff || !HasVideo).Select(o => new OptionItem(o) { IsSelected = selected.Contains(o.Id) }).ToList();
+        var options = catalog.ForPc.Where(o => !IsQuestion(o.Id)).Select(o => new OptionItem(o) { IsSelected = selected.Contains(o.Id) }).ToList();
         foreach (var o in options)
         {
             o.SelectionChanged += (_, _) => UpdateSelectedTitles();
@@ -454,7 +461,7 @@ public sealed class RegistrationViewModel : Bindable
         var options = _catalog?.Options.ToDictionary(o => o.Id, o => o.Title, StringComparer.Ordinal) ?? [];
         return
         [
-            .. info.Options.Where(id => id != VideoOff || !HasVideo).Select(id => options.TryGetValue(id, out var t) ? t : id),
+            .. info.Options.Where(id => !IsQuestion(id)).Select(id => options.TryGetValue(id, out var t) ? t : id),
             .. (_catalog?.Settings ?? []).Where(s => s.Id != VideoOpen && info.Desktop.GetValueOrDefault(s.Id)).Select(s => s.Title),
         ];
     }
@@ -475,8 +482,21 @@ public sealed class RegistrationViewModel : Bindable
         {
             list.Add("סרטונים: " + how.Title);
         }
+        if (_catalog?.YouTube.FirstOrDefault(v => v.Id == YouTubeOf(info.Options)) is { } channels)
+        {
+            list.Add("יוטיוב: " + channels.Title);
+        }
         return list;
     }
+
+    private static string YouTubeOf(IEnumerable<string> options)
+    {
+        var set = options.ToHashSet(StringComparer.Ordinal);
+        return set.Contains(YouTubeOff) ? "block" : set.Contains(YouTubeFiltered) ? "filtered" : "allow";
+    }
+
+    /// <summary>Asked as a question of its own, and so not in the list of what to block.</summary>
+    private bool IsQuestion(string option) => (HasVideo && option == VideoOff) || (HasYouTube && option is (YouTubeOff or YouTubeFiltered));
 
     private string SelectedWeb => WebLevels.FirstOrDefault(w => w.IsSelected)?.Id ?? string.Empty;
 
@@ -488,6 +508,10 @@ public sealed class RegistrationViewModel : Bindable
         if (HasVideo && SelectedVideo == "block")
         {
             list.Add(VideoOff);
+        }
+        if (HasYouTube && YouTube.FirstOrDefault(v => v.IsSelected)?.Id is "block" or "filtered")
+        {
+            list.Add(YouTube.First(v => v.IsSelected).Id == "block" ? YouTubeOff : YouTubeFiltered);
         }
         return list;
     }
@@ -613,7 +637,7 @@ public sealed class RegistrationViewModel : Bindable
                      nameof(IsDetails), nameof(IsLevel), nameof(IsWeb), nameof(IsBlocks), nameof(IsSummary), nameof(ShowCatalogWait),
                      nameof(ShowPrevious), nameof(NextLabel), nameof(CatalogReady), nameof(LevelSummary), nameof(HasEmail),
                      nameof(HasNote), nameof(DeviceNameShown), nameof(HasVideo), nameof(HasWeb), nameof(HasChromeSettings),
-                     nameof(HasWindowsSettings), nameof(VideoSummary), nameof(WebSummary),
+                     nameof(HasWindowsSettings), nameof(VideoSummary), nameof(WebSummary), nameof(HasYouTube), nameof(YouTubeSummary),
                  })
         {
             Changed(p);

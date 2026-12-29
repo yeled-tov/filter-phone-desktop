@@ -93,6 +93,7 @@ public class RegistrationTests
                                 {"id": "future", "title": "חדש", "short": "", "desc": ""},
                                 {"id": "", "title": "פתוח", "short": "", "desc": ""}]},
              "video": [{"id": "filter", "title": "מסוננים", "desc": "..."}, {"id": "other", "title": "x", "desc": ""}],
+             "youtube": [{"id": "filtered", "title": "מסונן", "desc": "", "option": "youtube_filtered"}, {"id": "other", "title": "x", "desc": ""}],
              "settings": [{"id": "block_ads", "group": "chrome", "title": "חסימת פרסומות", "desc": "", "default": true},
                           {"id": "BAD", "group": "chrome", "title": "x", "desc": "", "default": true}]}
             """;
@@ -104,6 +105,7 @@ public class RegistrationTests
         Assert.Equal("?platform=windows", handler.Calls[0].Request.RequestUri!.Query);
         Assert.Equal(["clean", ""], c.WebLevels.Select(w => w.Id));       // a level this version does not know is not offered
         Assert.Equal(["filter"], c.Video.Select(v => v.Id));
+        Assert.Equal(["filtered"], c.YouTube.Select(v => v.Id));
         Assert.True(Assert.Single(c.Settings).Default);
         var overIpc = JsonSerializer.Deserialize<Catalog>(JsonSerializer.Serialize(c))!;
         Assert.Equal(c.WebLevels, overIpc.WebLevels);

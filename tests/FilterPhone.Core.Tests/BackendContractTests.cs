@@ -91,7 +91,7 @@ public sealed class BackendContractTests : IDisposable
 
         // What the extension in Chrome enforces (its server is refused here for the same reason as the DNS address).
         Assert.InRange(hb.Controls.Chrome!.Level!.Value, 1, 3);
-        Assert.Equal(["googleImages", "images", "shorts", "video", "web"], hb.Controls.Chrome.Text.Keys.Order());
+        Assert.Equal(["googleImages", "images", "shorts", "video", "web", "youtube"], hb.Controls.Chrome.Text.Keys.Order());
     }
 
     [Fact]
@@ -176,9 +176,10 @@ public sealed class BackendContractTests : IDisposable
 
         Assert.Contains("clean", catalog.WebLevels.Select(w => w.Id));
         Assert.Equal(["allow", "block", "filter"], catalog.Video.Select(v => v.Id).Order());
+        Assert.Equal(["allow", "filtered", "block"], catalog.YouTube.Select(v => v.Id));
         Assert.Contains("block_downloads", catalog.Settings.Select(s => s.Id));
 
-        var form = new RegistrationForm("בדיקת הרשמה", "050-7654321", "", 2, [option.Id], "", "מחשב בדיקה")
+        var form = new RegistrationForm("בדיקת הרשמה", "050-7654321", "", 2, [option.Id, "youtube_filtered"], "", "מחשב בדיקה")
         {
             WebLevel = "clean",
             Desktop = new Dictionary<string, bool> { ["video_open"] = true, ["block_downloads"] = true },
@@ -192,7 +193,7 @@ public sealed class BackendContractTests : IDisposable
         var request = requests.EnumerateArray().Single(r => r.GetProperty("device_id").GetInt32() == reg.DeviceId);
         Assert.Equal("windows", request.GetProperty("platform").GetString());
         var approve = await admin.PostAsJsonAsync($"/v1/admin/requests/{request.GetProperty("id").GetInt32()}/approve",
-            new { level = 2, options = new[] { option.Id }, payment = "paid" });
+            new { level = 2, options = new[] { option.Id, "youtube_filtered" }, payment = "paid" });
         approve.EnsureSuccessStatusCode();
 
         var device = await _client.GetDeviceAsync(reg.Token, default);
@@ -204,6 +205,7 @@ public sealed class BackendContractTests : IDisposable
             Windows = new WindowsReport("Connecting", "Professional", "22631", null, new Dictionary<string, string>()),
         }, default);
         Assert.Equal(("clean", "allow"), (hb.Controls!.Chrome!.Text["web"], hb.Controls.Chrome.Text["video"]));   // as chosen in the form
+        Assert.Equal("filtered", hb.Controls.Chrome.Text["youtube"]);
         Assert.True(hb.Controls.Extra("block_downloads"));
     }
 

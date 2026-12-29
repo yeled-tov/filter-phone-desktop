@@ -411,7 +411,7 @@ public sealed class ScreenshotTests
             var reg = new RegistrationViewModel((_, _, _) => throw new InvalidOperationException("no service in tests"));
             reg.Apply(catalog);
             var offered = reg.Categories.SelectMany(c => c.Options).Select(o => o.Id).ToHashSet();
-            Assert.Equal(catalog.ForPc.Select(o => o.Id).Where(id => id != "video_off").ToHashSet(), offered);   // videos: one question
+            Assert.Equal(catalog.ForPc.Select(o => o.Id).Where(id => id is not ("video_off" or "youtube" or "youtube_filtered")).ToHashSet(), offered);   // each a question of its own
             Assert.DoesNotContain("גוגל פליי", string.Join(' ', catalog.Options.Select(o => o.Title + o.Description)), StringComparison.Ordinal);
             Assert.DoesNotContain(catalog.Options.Where(o => o.AppliesToPc == false).Select(o => o.Id), offered.Contains);
             Assert.Equal(1, reg.SelectedLevel?.Level);              // like the phone app: level 1 by default
@@ -435,7 +435,9 @@ public sealed class ScreenshotTests
             { Name = "משה כהן", Phone = "050-1234567" };
             reg.Apply(SampleCatalog());
             Assert.Equal("מסוננים", reg.Video.Single(v => v.IsSelected).Title);        // the default: videos play, filtered
+            Assert.Equal("רגיל", reg.YouTube.Single(v => v.IsSelected).Title);
             Pick(reg.Video, "block");
+            Pick(reg.YouTube, "filtered");
             Pick(reg.WebLevels, "clean");
             reg.ChromeSettings.Single(s => s.Id == "block_downloads").IsOn = true;
             reg.ChromeSettings.Single(s => s.Id == "block_ads").IsOn = false;
@@ -444,7 +446,7 @@ public sealed class ScreenshotTests
             reg.NextCommand.Execute(null);
             var args = Assert.Single(sent);
             Assert.Equal("clean", (string?)args["webLevel"]);
-            Assert.Equal(["video_off"], args["options"]!.AsArray().Select(o => (string)o!));
+            Assert.Equal(["video_off", "youtube_filtered"], args["options"]!.AsArray().Select(o => (string)o!));
             Assert.Equal("{\"block_ads\":false,\"block_downloads\":true}", args["desktop"]!.ToJsonString());
 
             reg.Prefill(new RegistrationInfo

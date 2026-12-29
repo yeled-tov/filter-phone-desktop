@@ -107,11 +107,30 @@
           </ItemsControl>
           <StackPanel Visibility="{Binding HasVideo, Converter={StaticResource Visible}}">
             <TextBlock Style="{StaticResource Title}" Text="ומה עם סרטונים?" Margin="0,14,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" FontSize="14" Margin="0,4,0,14" Text="ביוטיוב ובכל אתר אחר שפתוח בכרום."/>
+            <TextBlock Style="{StaticResource Hint}" FontSize="14" Margin="0,4,0,14" Text="בכל אתר שפתוח בכרום."/>
             <ItemsControl ItemsSource="{Binding Video}" Focusable="False">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
                   <RadioButton Style="{StaticResource LevelCard}" GroupName="video" IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                               AutomationProperties.Name="{Binding Title}">
+                    <StackPanel>
+                      <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Navy}"/>
+                      <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" Margin="0,3,0,0"
+                                 Visibility="{Binding HasSummary, Converter={StaticResource Visible}}"/>
+                      <TextBlock Style="{StaticResource Hint}" Text="{Binding Description}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                  </RadioButton>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+          <StackPanel Visibility="{Binding HasYouTube, Converter={StaticResource Visible}}">
+            <TextBlock Style="{StaticResource Title}" Text="ומה עם יוטיוב?" Margin="0,14,0,0"/>
+            <TextBlock Style="{StaticResource Hint}" FontSize="14" Margin="0,4,0,14" Text="פתוח כרגיל, רק ערוצים שאושרו, או סגור לגמרי."/>
+            <ItemsControl ItemsSource="{Binding YouTube}" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <RadioButton Style="{StaticResource LevelCard}" GroupName="youtube" IsChecked="{Binding IsSelected, Mode=TwoWay}"
                                AutomationProperties.Name="{Binding Title}">
                     <StackPanel>
                       <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Navy}"/>
@@ -277,6 +296,8 @@
                   <TextBlock Text="{Binding LevelSummary}" Foreground="{StaticResource Muted}"/>
                   <TextBlock Text="{Binding VideoSummary}" Foreground="{StaticResource Muted}"
                              Visibility="{Binding HasVideo, Converter={StaticResource Visible}}"/>
+                  <TextBlock Text="{Binding YouTubeSummary}" Foreground="{StaticResource Muted}"
+                             Visibility="{Binding HasYouTube, Converter={StaticResource Visible}}"/>
                 </StackPanel>
               </DockPanel>
               <StackPanel Visibility="{Binding HasWeb, Converter={StaticResource Visible}}">

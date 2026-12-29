@@ -136,6 +136,9 @@ async function channels() {
 /** { state: open | checking | blocked | offline, reason?, can_request? } for a site at this computer's level. */
 async function site(host) {
   const { live, config } = await chrome.storage.local.get(["live", "config"]);
+  if (config?.youtube === "filtered" && /(^|\.)youtube(-nocookie)?\.com$/.test(host)) {
+    return { state: "open" }; // approved channels only: chosen on its own, whatever the browsing level is
+  }
   const rev = `${config?.web}:${live?.config?.rev ?? ""}`;
   const key = `site:${host}`;
   const { [key]: saved } = await chrome.storage.session.get(key);

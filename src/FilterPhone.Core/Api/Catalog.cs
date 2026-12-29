@@ -32,6 +32,9 @@ public sealed record Catalog(IReadOnlyList<CatalogLevel> Levels, IReadOnlyList<C
     /// <summary>How videos play in Chrome; empty when an older server does not offer it.</summary>
     public IReadOnlyList<CatalogChoice> Video { get; init; } = [];
 
+    /// <summary>YouTube: regular, approved channels only, or closed; empty when an older server does not offer it.</summary>
+    public IReadOnlyList<CatalogChoice> YouTube { get; init; } = [];
+
     /// <summary>The computer's switches; empty when an older server does not offer them.</summary>
     public IReadOnlyList<CatalogSetting> Settings { get; init; } = [];
 
@@ -68,6 +71,7 @@ public sealed record Catalog(IReadOnlyList<CatalogLevel> Levels, IReadOnlyList<C
         {
             WebLevels = web.Where(c => IsWebLevel(c.Id)).ToList(),
             Video = Choices(root, "video").Where(c => c.Id is "filter" or "allow" or "block").ToList(),
+            YouTube = Choices(root, "youtube").Where(c => c.Id is "allow" or "filtered" or "block").ToList(),
             Settings = Items(root, "settings")
                 .Select(e => new CatalogSetting(Json.String(e, "id"), Json.String(e, "group"), Json.String(e, "title"),
                     Json.String(e, "desc"), Json.Bool(e, "default") ?? false))
