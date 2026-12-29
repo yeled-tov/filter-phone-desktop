@@ -13,7 +13,7 @@
   img { width: 56px; height: 56px; }
   h1 { font-size: 1.45rem; margin: .8rem 0 .3rem; }
   p { margin: .4rem 0; color: #51606f; }
-  #host { direction: ltr; font-weight: 600; color: #1d2733; overflow-wrap: anywhere; }
+  #host { font-weight: 600; color: #1d2733; overflow-wrap: anywhere; }
   textarea { width: 100%; box-sizing: border-box; margin-top: 1rem; padding: .7rem; border: 1px solid #c9d3de; border-radius: 10px;
     font: inherit; resize: vertical; min-height: 4.2rem; }
   button { margin-top: .9rem; border: 0; border-radius: 10px; padding: .65rem 1.4rem; font: inherit; font-weight: 600; cursor: pointer; }
@@ -27,7 +27,7 @@
 <main>
   <img src="icons/icon128.png" alt="">
   <h1 id="title">האתר לא פתוח במחשב הזה</h1>
-  <p id="host"></p>
+  <p id="host" dir="ltr"></p>
   <p id="text"></p>
   <form id="ask" hidden>
     <textarea id="note" maxlength="300" aria-label="הערה למנהל" placeholder="למה צריך את האתר? (לא חובה)"></textarea>
@@ -35,6 +35,7 @@
   </form>
   <p id="result" role="status"></p>
   <button class="other" id="again" type="button" hidden>לנסות שוב</button>
+  <button class="other" id="channels" type="button" hidden>הערוצים המאושרים</button>
   <button class="other" id="back" type="button">חזרה</button>
 </main>
 <script type="module" src="blocked.js"></script>

@@ -6,9 +6,10 @@ import {
   withoutFaces, SETTINGS,
 } from "../src/decide.js";
 import { Breaker, JsonLines, publicHost, publicPicture, svgHasPhoto, urlKey } from "../src/shared.js";
+import { filterAnswer, pageOwner, pathKey, prune, tokenChannel, videoOf, watchOwner } from "../src/ytrules.js";
 import { DEFAULTS, LIVE_FRESH_MS, effective, serverOf } from "../src/settings.js";
 import { stat } from "node:fs/promises";
-import { MODELS } from "../build.mjs";
+import { MODELS, youtubeScript } from "../build.mjs";
 
 /** Zeroed YuNet outputs for a 640 input. */
 function emptyOutputs() {
@@ -252,4 +253,78 @@ test("picture views: the whole picture, and for a banner up to 3 squares along i
 test("the component is light: the models together are under 25 MB", async () => {
   const sizes = await Promise.all(MODELS.map(async ({ from }) => (await stat(new URL(`../${from}`, import.meta.url))).size));
   assert.ok(sizes.reduce((a, b) => a + b) < 25_000_000, String(sizes));
+});
+
+// ------------------------------------------------------------------ YouTube with approved channels only
+
+const GOOD = `UC${"g".repeat(22)}`;
+const OTHER = `UC${"o".repeat(22)}`;
+const approved = (id) => id === GOOD;
+const browse = (id) => ({ navigationEndpoint: { browseEndpoint: { browseId: id } } });
+const clip = (id, name) => ({ videoRenderer: { videoId: name, ownerText: { runs: [{ text: name, ...browse(id) }] } } });
+const player = (id, more = {}) => ({
+  playabilityStatus: { status: "OK" }, streamingData: { formats: [1] }, videoDetails: { videoId: "v".repeat(11), channelId: id, author: "name" }, ...more,
+});
+
+test("YouTube lists keep only items whose every channel is approved, and lose the shelves this leaves empty", () => {
+  const data = { contents: [
+    { shelfRenderer: { title: "both", items: [clip(GOOD, "a"), clip(OTHER, "b"), { adSlotRenderer: {} }] } },
+    { shelfRenderer: { title: "none", items: [clip(OTHER, "c")] } },
+    { richItemRenderer: { content: { lockupViewModel: { rows: [browse(GOOD), browse(OTHER)] } } } }, // together with another channel
+    { shortsLockupViewModel: { onTap: { videoId: "whose" } } }, // does not say whose
+    { continuationItemRenderer: { token: "t" } },
+    { guideEntryRenderer: { title: "Home" } },
+    { guideEntryRenderer: { title: "other", ...browse(OTHER) } },
+  ] };
+  const [kept] = prune(data, approved);
+  assert.equal(kept, 2);
+  assert.deepEqual(data.contents.map((x) => Object.values(x)[0].title ?? Object.keys(x)[0]), ["both", "continuationItemRenderer", "Home"]);
+  assert.deepEqual(data.contents[0].shelfRenderer.items.map((x) => x.videoRenderer.videoId), ["a"]);
+});
+
+test("a video of another channel cannot be played, also inside other answers; a refusal of YouTube itself stays", () => {
+  const closed = [];
+  const seen = { closed: (o) => closed.push(o.channel) };
+  const good = filterAnswer("player", player(GOOD, { adPlacements: [1] }), approved, null, seen);
+  assert.ok(good.streamingData && !good.adPlacements && closed.length === 0);
+  for (const answer of [
+    filterAnswer("player", player(OTHER), approved, null, seen),
+    filterAnswer("reel/reel_item_watch", { x: { playerResponse: player(OTHER) }, entries: [1] }, approved, null, seen).x.playerResponse,
+    filterAnswer("get_watch", [{ playerResponse: player(OTHER) }, {}], approved, null, seen)[0].playerResponse,
+    filterAnswer("player", { streamingData: {}, playabilityStatus: { status: "OK" } }, approved, null, seen), // whose is it?
+  ]) {
+    assert.equal(answer.playabilityStatus.status, "ERROR");
+    assert.ok(!answer.streamingData);
+  }
+  assert.deepEqual(closed, [OTHER, OTHER, OTHER, ""]);
+  const refused = { playabilityStatus: { status: "LOGIN_REQUIRED" } };
+  assert.equal(filterAnswer("player", refused, approved, null, seen).playabilityStatus.status, "LOGIN_REQUIRED");
+});
+
+test("the page of a channel: closed for another channel, whole for an approved one, also after 'show more'", () => {
+  const page = (id) => ({ metadata: { channelMetadataRenderer: { externalId: id, title: "T", vanityChannelUrl: "http://www.youtube.com/@Some%20Name" } },
+    contents: [{ shortsLockupViewModel: { onTap: 1 } }, clip(OTHER, "a friend's")] });
+  const closed = [];
+  assert.deepEqual(filterAnswer("browse", page(OTHER), approved, null, { closed: (o) => closed.push(o) }), { responseContext: {} });
+  assert.deepEqual(closed, [{ channel: OTHER, name: "T", paths: [`/channel/${OTHER}`, "/@some name"] }]);
+  assert.equal(filterAnswer("browse", page(GOOD), approved).contents.length, 1);
+  const token = (id) => Buffer.from(`\u0012\u0018${id}\u001a\u0010abc`, "latin1").toString("base64url");
+  assert.equal(tokenChannel(encodeURIComponent(`${token(GOOD)}==`)), GOOD);
+  assert.equal(filterAnswer("browse", { items: [{ lockupViewModel: {} }] }, approved, { continuation: token(GOOD) }).items.length, 1);
+  assert.equal(filterAnswer("browse", { items: [{ lockupViewModel: {} }] }, approved, { continuation: "home" }).items.length, 0);
+  assert.equal(pageOwner({}), null);
+});
+
+test("which video and which channel an address or a watch page is about", () => {
+  assert.equal(videoOf("https://www.youtube.com/watch?v=abcdefghijk&t=1"), "abcdefghijk");
+  assert.equal(videoOf("https://www.youtube.com/shorts/abcdefghijk?x=1"), "abcdefghijk");
+  assert.equal(videoOf("https://www.youtube.com/"), "");
+  assert.deepEqual(["/@Name/videos", "/channel/UCx/about", "/c/Some/x", "/watch", "/"].map(pathKey), ["/@name", "/channel/UCx", "/c/some", "", ""]);
+  const next = { currentVideoEndpoint: { watchEndpoint: { videoId: "v1" } }, contents: { a: [{ videoOwnerRenderer: { title: { runs: [{ text: "N" }] }, ...browse(OTHER) } }] } };
+  assert.deepEqual(watchOwner(next), { video: "v1", channel: OTHER, name: "N" });
+  assert.deepEqual(watchOwner({ watchNextResponse: next }), { video: "v1", channel: OTHER, name: "N" });
+});
+
+test("the YouTube filter becomes one plain script", async () => {
+  assert.doesNotThrow(async () => new Function(await youtubeScript()));
 });

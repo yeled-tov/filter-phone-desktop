@@ -50,6 +50,18 @@ html[data-fp-gate="checking"]::before {
   color: #33404f;
 }
 
+/* YouTube with approved channels only (ytgate.js, youtube.js). Held back until the filter is there; no small videos
+   that play under the mouse; a channel that is approved for listening is heard and not seen. */
+html[data-fp-yt-hold] body {
+  display: none !important;
+}
+html[data-fp-yt] :is(ytd-video-preview, #video-preview, ytd-feed-nudge-renderer) {
+  display: none !important;
+}
+html[data-fp-yt-listen] video {
+  opacity: 0 !important;
+}
+
 /* YouTube Shorts (when they are blocked): the shelves and the links to them. */
 html[data-fp-shorts="block"] :is(ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], grid-shelf-view-model:has(a[href^="/shorts/"]),
   ytd-guide-entry-renderer:has(a[title="Shorts"]), ytd-mini-guide-entry-renderer:has(a[title="Shorts"]),

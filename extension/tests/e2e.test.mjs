@@ -322,3 +322,87 @@ test("browsing level: open sites open, others show the block page with a request
   }
 });
 const SITE_OPEN = "news.fp-e2e.com";
+
+test("YouTube: approved channels only, in the page, in what it asks for, and in embedded players; off and on again", { timeout: 120_000 }, async () => {
+  const GOOD = `UC${"g".repeat(22)}`;
+  const OTHER = `UC${"o".repeat(22)}`;
+  const clip = (id, name) => ({ videoRenderer: { title: name, o: { browseId: id } } });
+  const video = (id) => ({ playabilityStatus: { status: "OK" }, streamingData: { x: 1 }, videoDetails: { videoId: id === GOOD ? "goodgoodgoo" : "otherothero", channelId: id, author: "ערוץ אחר" } });
+  // A page the way YouTube makes it: data written in the page and read at once, the rest asked for; without the
+  // first it asks for everything.
+  const page = (data, name = "ytInitialData") => `<!doctype html><meta charset=utf-8><body><pre id=first></pre><pre id=asked></pre><script>
+    var ${name} = ${JSON.stringify(data)};
+    const show = (id, x) => (document.getElementById(id).textContent = JSON.stringify(x));
+    const ask = (kind, body) => fetch(new Request("/youtubei/v1/" + kind, { method: "POST", body: JSON.stringify(body) })).then((r) => r.json());
+    (async () => {
+      show("first", window.${name} ?? await ask("${name === "ytInitialData" ? "search" : "player"}", { from: location.pathname }));
+      const x = new XMLHttpRequest();
+      x.open("POST", "/youtubei/v1/next");
+      x.onload = () => show("asked", JSON.parse(x.responseText));
+      x.send("{}");
+    })();
+  </script>`;
+  const site = await startSite([], {
+    "/results": page({ list: [clip(GOOD, "yes"), clip(OTHER, "no")] }),
+    "/watch": page(video(OTHER), "ytInitialPlayerResponse"),
+    "/embed/otherothero": page(video(OTHER), "ytInitialPlayerResponse"),
+    "/embed/goodgoodgoo": page(video(GOOD), "ytInitialPlayerResponse"),
+    "/site": `<iframe src="https://www.youtube.com/embed/otherothero"></iframe><iframe src="https://www.youtube.com/embed/goodgoodgoo"></iframe>`,
+  });
+  site.api.config = { rev: "1", level: 3, youtube: "filtered" };
+  site.api.channels = [{ id: GOOD, name: "ערוץ טוב", handle: "good", category: "torah" }];
+  site.api.youtube = (kind, body) => (kind === "player" ? video(body.from.includes("good") ? GOOD : OTHER) : { list: [clip(OTHER, "no"), clip(GOOD, "yes")] });
+  const browser = await startBrowser({ ...site.policy, youtube: "filtered" });
+  try {
+    await browser.refresh();
+    const youtube = (path) => `https://www.youtube.com${path}`;
+    // Chrome opens youtube.com only encrypted, so the address cannot simply be mapped to this computer.
+    await browser.context.route("https://www.youtube.com/**", async (route) => {
+      const { pathname, search } = new URL(route.request().url());
+      const answer = await fetch(site.url(pathname + search, "127.0.0.1"), { method: route.request().method(), body: route.request().postData() });
+      await route.fulfill({ status: answer.status, contentType: answer.headers.get("content-type"), body: Buffer.from(await answer.arrayBuffer()) });
+    });
+    const tab = await browser.page();
+    const read = async (frame, id) => {
+      await frame.waitForFunction((x) => document.getElementById(x)?.textContent, id);
+      return frame.evaluate((x) => JSON.parse(document.getElementById(x).textContent), id);
+    };
+    await tab.goto(youtube("/results?search_query=x"));
+    const only = { list: [clip(GOOD, "yes")] };
+    assert.deepEqual(await read(tab, "first"), only);
+    assert.deepEqual(await read(tab, "asked"), only);
+
+    await tab.goto(site.url("/site"));
+    const frame = (part) => tab.frames().find((f) => f.url().includes(part));
+    assert.equal((await read(frame("/embed/other"), "first")).playabilityStatus.status, "ERROR");
+    assert.equal((await read(frame("/embed/good"), "first")).playabilityStatus.status, "OK");
+
+    // A video of another channel: the block page, and a request to add the channel.
+    await tab.goto(youtube("/watch?v=otherothero")).catch(() => {}); // it is replaced on its way
+    await tab.waitForURL(/blocked\.html/);
+    assert.equal(await tab.textContent("#title"), "הערוץ לא מאושר");
+    assert.equal(await tab.textContent("#host"), "ערוץ אחר");
+    await tab.fill("#note", "שיעורים");
+    await tab.click("#send");
+    await tab.waitForFunction(() => document.getElementById("result").textContent === "הבקשה נשלחה");
+    assert.deepEqual(site.api.channelRequests, [{ channel_id: OTHER, name: "ערוץ אחר", note: "שיעורים" }]);
+    await tab.click("#channels");
+    await tab.waitForSelector("#groups a");
+    assert.match(await tab.textContent("#groups"), /תורה.*ערוץ טוב/);
+
+    // The administrator opens YouTube: everything, without the filter in the page. And back: the open page too.
+    site.api.config = { rev: "2", level: 3, youtube: "allow" };
+    assert.equal((await browser.refresh()).youtube, "allow");
+    await tab.goto(youtube("/results?search_query=x"));
+    assert.equal((await read(tab, "first")).list.length, 2);
+    site.api.config = { rev: "3", level: 3, youtube: "filtered" };
+    await browser.refresh();
+    await tab.waitForFunction(() => JSON.parse(document.getElementById("first")?.textContent || "null")?.list.length === 1);
+    site.api.config = { rev: "4", level: 3, youtube: "block" };
+    await browser.refresh();
+    await tab.waitForURL(/blocked\.html#why=youtube-off/);
+  } finally {
+    await browser.close();
+    site.close();
+  }
+});

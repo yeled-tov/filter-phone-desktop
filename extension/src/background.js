@@ -8,6 +8,9 @@ import { effective, serverOf } from "./settings.js";
 const OFFSCREEN = "offscreen.html";
 const SITE_OPEN_MS = 6 * 3_600_000;
 const SITE_BLOCKED_MS = 60_000;
+const YOUTUBE = "fp-youtube";
+const YOUTUBE_SITES = ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*"];
+const YOUTUBE_FRESH_MS = 10 * 60_000;
 // Tests only: settings in place of the Chrome policy, which a test browser cannot be given.
 const TEST_POLICY = null;
 
@@ -26,6 +29,7 @@ async function update(live) {
     await chrome.runtime.sendMessage({ type: "fp:settings", settings: await deskSettings(live ?? stored.live) }).catch(() => {});
     await chrome.storage.local.set({ ...(live ? { live } : {}), ...(changed ? { config } : {}) });
   }
+  youtube(config).catch(() => {});
   return config;
 }
 
@@ -89,6 +93,44 @@ async function deskReady() {
   return false;
 }
 
+// ------------------------------------------------------------------ YouTube with approved channels only
+
+let turn = Promise.resolve();
+/** The filter inside YouTube's pages is there only on computers that use it; returns { channels } or null. */
+function youtube(config) {
+  const next = turn.then(async () => {
+    const on = !config.paused && config.youtube === "filtered";
+    const there = (await chrome.scripting.getRegisteredContentScripts({ ids: [YOUTUBE] })).length > 0;
+    if (on && !there) {
+      await chrome.scripting.registerContentScripts([{
+        id: YOUTUBE, matches: YOUTUBE_SITES, js: ["youtube.js"], world: "MAIN", runAt: "document_start", allFrames: true,
+        matchOriginAsFallback: true,
+      }]);
+    } else if (!on && there) {
+      await chrome.scripting.unregisterContentScripts({ ids: [YOUTUBE] });
+    }
+    return on ? channels() : null;
+  });
+  turn = next.catch(() => {});
+  return next;
+}
+
+/** The approved channels: kept on this computer, asked again every ten minutes and when the settings change. */
+async function channels() {
+  const { youtube: kept, live } = await chrome.storage.local.get(["youtube", "live"]);
+  const rev = live?.config?.rev ?? "";
+  if (kept && kept.settings === rev && Date.now() - kept.at < YOUTUBE_FRESH_MS) {
+    return kept;
+  }
+  const answer = await call(`/v1/pc/youtube?rev=${encodeURIComponent(kept?.rev ?? "")}`).catch(() => null);
+  if (!answer?.rev) {
+    return kept ?? null; // no connection: the channels known so far
+  }
+  const list = { channels: answer.channels ?? kept?.channels ?? [], rev: answer.rev, settings: rev, at: Date.now() };
+  await chrome.storage.local.set({ youtube: list });
+  return list;
+}
+
 // ------------------------------------------------------------------ browsing levels
 
 /** { state: open | checking | blocked | offline, reason?, can_request? } for a site at this computer's level. */
@@ -124,11 +166,19 @@ const HANDLERS = {
   "fp:settings?": async () => deskSettings((await chrome.storage.local.get("live")).live),
   "fp:refresh": () => refresh(),
   "fp:site": ({ host }) => (publicHost(host) ? site(host) : { state: "open" }),
-  "fp:block": async ({ why, url, reason, ask }, sender) => {
+  "fp:block": async ({ why, url, reason, ask, channel, name }, sender) => {
     if (sender.tab && sender.frameId === 0) {
-      await chrome.tabs.update(sender.tab.id, { url: blockedPage({ why, url: url ?? "", reason: reason ?? "", ask: ask ? "1" : "" }) });
+      const more = channel ? { channel, name: name ?? "" } : {};
+      await chrome.tabs.update(sender.tab.id, { url: blockedPage({ why, url: url ?? "", reason: reason ?? "", ask: ask ? "1" : "", ...more }) });
     }
   },
+  "fp:youtube": async () => {
+    const list = await youtube(effective(await policy(), (await chrome.storage.local.get("live")).live));
+    return list && { channels: list.channels };
+  },
+  "fp:channels": () => chrome.tabs.create({ url: chrome.runtime.getURL("channels.html") }).then(() => true),
+  "fp:channel-request": async ({ channel, name, note }) =>
+    (await call("/v1/pc/youtube/request", { channel_id: channel ?? "", name: name ?? "", note }).catch(() => null)) ?? { result: "offline" },
   "fp:request": async ({ host, note }) => {
     const answer = await call("/v1/pc/site/request", { host, note }).catch(() => ({ result: "offline" }));
     await chrome.storage.session.remove(`site:${host}`);
@@ -162,8 +212,16 @@ chrome.alarms.onAlarm.addListener(() => {
 });
 chrome.alarms.get("fp").then((a) => a ?? chrome.alarms.create("fp", { periodInMinutes: 1 }));
 
-/** Pages that were already open when the extension was installed or updated are filtered too, without a reload. */
+/**
+ * Pages that were already open when the extension was installed or updated are filtered too, without a reload; only
+ * YouTube, when it is open for approved channels alone, has to load again.
+ */
 chrome.runtime.onInstalled.addListener(async () => {
+  if ((await update()).youtube === "filtered") {
+    for (const tab of await chrome.tabs.query({ url: YOUTUBE_SITES })) {
+      chrome.tabs.reload(tab.id).catch(() => {});
+    }
+  }
   const [{ js, css }] = chrome.runtime.getManifest().content_scripts;
   for (const tab of await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] })) {
     const target = { tabId: tab.id, allFrames: true };

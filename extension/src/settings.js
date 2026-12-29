@@ -10,6 +10,7 @@ export const DEFAULTS = Object.freeze({
   web: "", // browsing level: "" open | essential | clean | shopping
   shorts: "allow", // YouTube Shorts: allow | block
   googleImages: "allow", // picture search: allow | block
+  youtube: "allow", // allow | filtered (approved channels only) | block
 });
 
 const CHOICES = {
@@ -18,6 +19,7 @@ const CHOICES = {
   web: ["", "essential", "clean", "shopping"],
   shorts: ["allow", "block"],
   googleImages: ["allow", "block"],
+  youtube: ["allow", "filtered", "block"],
 };
 
 export const LIVE_FRESH_MS = 20 * 60_000; // an answer older than this no longer overrides the policy

@@ -50,6 +50,12 @@
       "title": "Google picture search",
       "type": "string",
       "enum": ["allow", "block"]
+    },
+    "youtube": {
+      "title": "YouTube",
+      "description": "allow (default), filtered: only the approved channels, or block.",
+      "type": "string",
+      "enum": ["allow", "filtered", "block"]
     }
   }
 }

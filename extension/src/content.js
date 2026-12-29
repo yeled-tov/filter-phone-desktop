@@ -18,7 +18,7 @@
   const PICTURES = "img, input[type='image'], svg image";
   const alive = () => Boolean(chrome.runtime?.id);
 
-  const config = { paused: false, level: 1, images: "filter", video: "filter", web: "", shorts: "allow", googleImages: "allow" };
+  const config = { paused: false, level: 1, images: "filter", video: "filter", web: "", shorts: "allow", googleImages: "allow", youtube: "allow" };
   const listeners = [];
   const fp = (globalThis.__filterPhone = { alive, config, onConfig: (f) => listeners.push(f), roots: new Set(), onElements: [], onRetire: [] });
   const filtering = () => !config.paused && config.level > 0 && config.images === "filter";

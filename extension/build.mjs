@@ -37,9 +37,19 @@ export const MODELS = [
 // CPU only (WebAssembly): the same path on every computer, with or without a GPU.
 const ORT_FILES = ["ort.wasm.bundle.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
 const SOURCES = [
-  "background.js", "blocked.html", "blocked.js", "checker.js", "content.css", "content.js", "decide.js", "gate.js",
-  "offscreen.html", "offscreen.js", "popup.html", "popup.js", "settings.js", "shared.js", "video.js", "yunet.js",
+  "background.js", "blocked.html", "blocked.js", "channels.html", "channels.js", "checker.js", "content.css", "content.js", "decide.js", "gate.js",
+  "offscreen.html", "offscreen.js", "popup.html", "popup.js", "settings.js", "shared.js", "video.js", "ytgate.js", "yunet.js",
 ];
+
+/** A script inside a web page cannot import: the rules and the page's part of the YouTube filter become one file. */
+export async function youtubeScript() {
+  const [rules, page] = await Promise.all(["ytrules.js", "ytpage.js"].map((f) => readFile(join(HERE, "src", f), "utf8")));
+  const joined = `${rules.replaceAll(/^export /gm, "")}\n${page.replace(/^import .* from "\.\/ytrules\.js";\n/m, "")}`;
+  if (/^(import|export) /m.test(joined)) {
+    throw new Error("youtube.js: an import or export is left");
+  }
+  return `(() => {\n${joined}})();\n`;
+}
 
 export async function build({ zip = false } = {}) {
   await rm(DIST, { recursive: true, force: true });
@@ -48,6 +58,7 @@ export async function build({ zip = false } = {}) {
   for (const f of SOURCES) {
     await copyFile(join(HERE, "src", f), join(DIST, f));
   }
+  await writeFile(join(DIST, "youtube.js"), await youtubeScript());
   for (const f of ["manifest.json", "schema.json", "THIRD_PARTY_NOTICES.txt"]) {
     await copyFile(join(HERE, f), join(DIST, f));
   }

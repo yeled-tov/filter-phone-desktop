@@ -47,6 +47,9 @@ export async function startSite(ids, given) {
     asked: [],
     headers: [],
     siteRequests: [],
+    channels: [], // the approved YouTube channels of /v1/pc/youtube
+    channelRequests: [],
+    youtube: () => ({}), // (kind, body) -> what "YouTube" answers on /youtubei/v1/<kind>
     sent: 0, // photos the site served
   };
   const server = createServer(async (req, res) => {
@@ -71,6 +74,11 @@ export async function startSite(ids, given) {
       } else if (url.pathname === "/v1/pc/site/request") {
         api.siteRequests.push(body);
         json({ result: "pending" });
+      } else if (url.pathname === "/v1/pc/youtube") {
+        json({ rev: JSON.stringify(api.channels).length.toString(), channels: api.channels });
+      } else if (url.pathname === "/v1/pc/youtube/request") {
+        api.channelRequests.push(body);
+        json({ result: "sent", message: "הבקשה נשלחה" });
       } else {
         api.asked.push(...body.urls);
         res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -82,6 +90,14 @@ export async function startSite(ids, given) {
         }));
         res.end();
       }
+      return;
+    }
+    if (url.pathname.startsWith("/youtubei/v1/")) {
+      let body = "";
+      for await (const chunk of req) {
+        body += chunk;
+      }
+      json(api.youtube(url.pathname.slice(13), body ? JSON.parse(body) : null));
       return;
     }
     const m = /^\/img\/(\d+)\.jpg$/.exec(url.pathname);
