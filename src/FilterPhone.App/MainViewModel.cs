@@ -60,6 +60,51 @@ public enum AppScreen
     Status,
 }
 
+/// <summary>The pages of an activated PC.</summary>
+public enum HomePage
+{
+    Home,
+    Protection,
+    Apps,
+    Articles,
+    Support,
+    About,
+}
+
+/// <summary>A page in the bar on the side.</summary>
+public sealed class RailItem(HomePage page, string title, string icon, MainViewModel owner) : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public HomePage Page { get; } = page;
+    public string Title { get; } = title;
+    public Geometry Icon { get; } = (Geometry)Application.Current.Resources[icon];
+
+    public bool IsSelected
+    {
+        get => owner.Page == Page;
+        set
+        {
+            if (value)
+            {
+                owner.Page = Page;
+            }
+        }
+    }
+
+    public bool IsShown => Page switch
+    {
+        HomePage.Apps => owner.Store.IsOn,
+        HomePage.Articles => owner.Articles.HasArticles,
+        _ => true,
+    };
+
+    internal void Changed() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+}
+
+/// <summary>A shortcut on the home page.</summary>
+public sealed record QuickTile(string Title, string Hint, Geometry Icon, ICommand Command);
+
 public sealed class MainViewModel : INotifyPropertyChanged
 {
     // Status colours of the phone app (StatusColors) and its primary blue.
@@ -81,10 +126,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _busy;
     private bool _serviceReachable = true;
     private bool _supportEdited;
+    private HomePage _page = HomePage.Home;
+    private DateTime _nextStore = DateTime.MinValue;
     private readonly ChromeOpener _chrome = new();
 
     public MainViewModel()
+        : this(new StoreViewModel(), opened => new ArticlesViewModel(opened))
     {
+    }
+
+    internal MainViewModel(StoreViewModel store, Func<Action, ArticlesViewModel> articles)
+    {
+        Store = store;
+        Articles = articles(() => Page = HomePage.Articles);
         ActivateCommand = new RelayCommand(ActivateAsync, () => !Busy && Code.Trim().Length >= 6);
         VerifyCommand = new RelayCommand(VerifyAsync, () => !Busy);
         ExportCommand = new RelayCommand(ExportAsync, () => !Busy);
@@ -103,6 +157,24 @@ public sealed class MainViewModel : INotifyPropertyChanged
             Apply(snapshot);
         };
         Registration.Left += (_, _) => Show(AppScreen.Welcome);
+        GoProtectionCommand = Go(HomePage.Protection);
+        AskForProgramCommand = new RelayCommand(() =>
+        {
+            SupportMessage = "שלום, אשמח שתוסיפו לחנות התוכנות את התוכנה: ";
+            Page = HomePage.Support;
+            return Task.CompletedTask;
+        });
+        Store.PropertyChanged += (_, e) => PagesChanged(string.IsNullOrEmpty(e.PropertyName));
+        Articles.PropertyChanged += (_, _) => PagesChanged(true);
+        Rail =
+        [
+            new(HomePage.Home, "בית", "IconHome", this),
+            new(HomePage.Protection, "הגנה", "IconShieldCheck", this),
+            new(HomePage.Apps, "תוכנות", "IconApps", this),
+            new(HomePage.Articles, "מאמרים", "IconBook", this),
+            new(HomePage.Support, "תמיכה", "IconChat", this),
+            new(HomePage.About, "אודות", "IconInfo", this),
+        ];
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -119,7 +191,110 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand CancelRequestCommand { get; }
     public RelayCommand NewRequestCommand { get; }
 
+    public RelayCommand GoProtectionCommand { get; }
+    public RelayCommand AskForProgramCommand { get; }
+
     public RegistrationViewModel Registration { get; }
+
+    public StoreViewModel Store { get; }
+
+    public ArticlesViewModel Articles { get; }
+
+    // ---- the pages of an activated PC
+    public IReadOnlyList<RailItem> Rail { get; }
+
+    public HomePage Page
+    {
+        get => _page;
+        set
+        {
+            if (_page == value)
+            {
+                return;
+            }
+            _page = value;
+            Message = string.Empty;
+            if (value != HomePage.Articles)
+            {
+                Articles.Show(null);
+            }
+            if (value is HomePage.Apps or HomePage.Home)
+            {
+                _ = Store.RefreshAsync();
+            }
+            PagesChanged(true);
+        }
+    }
+
+    public bool IsHome => ShowStatus && Page == HomePage.Home;
+    public bool IsProtection => ShowStatus && Page == HomePage.Protection;
+    public bool IsApps => ShowStatus && Page == HomePage.Apps;
+    public bool IsArticles => ShowStatus && Page == HomePage.Articles;
+    public bool IsSupport => ShowStatus && Page == HomePage.Support;
+    public bool IsAbout => ShowStatus && Page == HomePage.About;
+    public bool ShowBar => !ShowStatus;
+
+    // ---- the home page
+    public string Greeting => Texts.Greeting(DateTime.Now.Hour);
+    public string Today => Texts.Date(DateTime.Now);
+    public string HomeNotice => HasSetupNote ? SetupNote : HasServerMessage ? ServerMessage
+        : _snapshot?.Overall is OverallState.Protected or OverallState.ProtectedWithLimitations ? string.Empty : StateExplanation;
+    public bool HasHomeNotice => HomeNotice.Length > 0;
+    public double RingValue => _snapshot is not { Checks.Count: > 0 } s ? 0
+        : s.Overall is OverallState.Protected or OverallState.ProtectedWithLimitations ? 1
+        : s.Checks.Values.Count(c => c.State is CheckState.Ok or CheckState.Unsupported) / (double)s.Checks.Count;
+    public Color RingColor => ((SolidColorBrush)StateColor).Color;
+    public string RingAccessible => $"{StateTitle}. {LevelBadge}. לפירוט ההגנה";
+    public bool HasLevel => LevelBadge.Length > 0;
+    public string LevelBadge => _snapshot?.LevelName is { Length: > 0 } l ? "רמת סינון: " + l : string.Empty;
+    public string Checked => "נבדק: " + Texts.Ago(_snapshot?.LastVerified);
+
+    /// <summary>Until the articles arrive the ring takes the whole width.</summary>
+    public int HeroSpan => Articles.HasArticles ? 1 : 3;
+
+    public IReadOnlyList<QuickTile> QuickTiles
+    {
+        get
+        {
+            var tiles = new List<QuickTile> { new("גלישה בכרום", "עם הסינון של FilterPhone", Icon("IconGlobe"), OpenChromeCommand) };
+            if (Store.IsOn)
+            {
+                tiles.Add(new("חנות התוכנות", "Office, ChatGPT ועוד", Icon("IconApps"), Go(HomePage.Apps)));
+            }
+            if (Articles.HasArticles)
+            {
+                tiles.Add(new("כל המאמרים", Articles.ReadLine, Icon("IconBook"), Go(HomePage.Articles)));
+            }
+            tiles.Add(new("תמיכה", "פנייה בוואטסאפ", Icon("IconChat"), Go(HomePage.Support)));
+            return tiles;
+        }
+    }
+
+    private static RelayCommand OpenChromeCommand { get; } = new(() => { ChromeOpener.Open(); return Task.CompletedTask; });
+
+    private RelayCommand Go(HomePage page) => new(() => { Page = page; return Task.CompletedTask; });
+
+    private static Geometry Icon(string name) => (Geometry)Application.Current.Resources[name];
+
+    private void PagesChanged(bool content)
+    {
+        if (Page == HomePage.Apps && !Store.IsOn)
+        {
+            _page = HomePage.Home;              // the store was turned off while it was open
+        }
+        foreach (var item in Rail)
+        {
+            item.Changed();
+        }
+        foreach (var p in new[] { nameof(Page), nameof(IsHome), nameof(IsProtection), nameof(IsApps), nameof(IsArticles), nameof(IsSupport), nameof(IsAbout), nameof(ShowBar), nameof(HeroSpan) })
+        {
+            Changed(p);
+        }
+        if (content)
+        {
+            Changed(nameof(QuickTiles));
+        }
+    }
 
     public UpdateViewModel Update { get; } = new();
 
@@ -273,6 +448,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 _chrome.Ensure(_snapshot?.ChromeMustOpen == true);
             }
             SetReachable(true, Texts.ServiceDown);
+            if (IsEnrolled)
+            {
+                await RefreshPagesAsync();
+            }
         }
         catch (ServiceUnavailableException e)
         {
@@ -282,6 +461,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             SetReachable(false, Texts.ServiceDown);
         }
+    }
+
+    /// <summary>The store and the articles change rarely: the store is asked again every minute, the articles by the hour.</summary>
+    private async Task RefreshPagesAsync()
+    {
+        if (DateTime.UtcNow >= _nextStore)
+        {
+            _nextStore = DateTime.UtcNow.AddMinutes(1);
+            await Store.RefreshAsync();
+        }
+        await Articles.RefreshAsync();
     }
 
     private async Task ActivateAsync()
@@ -551,7 +741,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                      nameof(LevelLine), nameof(IsRejected), nameof(IsWaiting), nameof(PendingTitle), nameof(PendingMessage),
                      nameof(PendingWho), nameof(PendingLevel), nameof(PendingOptions), nameof(HasPendingOptions),
                      nameof(PendingNote), nameof(HasPendingNote), nameof(PendingChecked),
-                     nameof(SetupNote), nameof(HasSetupNote),
+                     nameof(SetupNote), nameof(HasSetupNote), nameof(HomeNotice), nameof(HasHomeNotice), nameof(RingValue), nameof(RingColor),
+                     nameof(RingAccessible), nameof(HasLevel), nameof(LevelBadge), nameof(Checked), nameof(Greeting), nameof(Today),
                  })
         {
             Changed(p);
@@ -589,6 +780,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             Changed(p);
         }
+        PagesChanged(false);
     }
 
     private void SetReachable(bool reachable, string problem)

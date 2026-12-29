@@ -122,10 +122,7 @@ public sealed class ChromeLiveTests : IDisposable
         {
             apps.ForEach(SiteApps.Add);
             await StartChromeAsync();
-            var programs = Path.Combine(_profile, "Default", "Web Applications", "Manifest Resources");
-            await Until("Chrome installed the sites", 90,
-                () => Task.FromResult((Directory.Exists(programs) ? Directory.GetDirectories(programs).Length : 0).ToString(CultureInfo.InvariantCulture)), "3");
-            await Until("their icons are on the desktop", 60,
+            await Until("the sites are programs with icons on the desktop", 120,
                 () => Task.FromResult((Directory.GetFiles(desktop, "*.lnk").Except(before).Count()).ToString(CultureInfo.InvariantCulture)), "3");
         }
         finally

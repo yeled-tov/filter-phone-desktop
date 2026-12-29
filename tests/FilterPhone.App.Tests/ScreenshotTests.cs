@@ -7,7 +7,9 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using FilterPhone.Core.Api;
+using FilterPhone.Core.Articles;
 using FilterPhone.Core.Status;
+using FilterPhone.Core.Store;
 
 namespace FilterPhone.App.Tests;
 
@@ -112,15 +114,16 @@ public sealed class ScreenshotTests
         {
             Load();
             var free = new Rect(left, top, width, height);
-            var window = new MainWindow(new MainViewModel(), live: false);
+            var window = new MainWindow(Preview(), live: false);
             window.Place(free);
             Assert.True(free.Contains(new Rect(window.Left, window.Top, window.Width, window.Height)),
                 $"{window.Left},{window.Top} {window.Width}x{window.Height} is not inside {free}");
             Assert.Equal(WindowStartupLocation.Manual, window.WindowStartupLocation);
             window.Close();
 
-            var vm = new MainViewModel();
+            var vm = Preview();
             vm.ApplyForPreview(new ProtectionSnapshot { Overall = OverallState.Paused, DeviceId = 59, Checks = Checks(CheckState.Pending) });
+            vm.Page = HomePage.Protection;
             var root = Arrange(vm, window.Width, window.Height - 32);
             var verify = Buttons(root).Single(b => b.Command == vm.VerifyCommand);
             var bottom = verify.TransformToAncestor(root).Transform(new Point(0, verify.ActualHeight)).Y;
@@ -212,11 +215,44 @@ public sealed class ScreenshotTests
         return host;
     }
 
-    private static void Render(MainViewModel vm, string name, double height = 860)
+    /// <summary>As the service writes its answers.</summary>
+    private static readonly JsonSerializerOptions Wire = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    /// <summary>The program without a service: the store and the articles are what the test gives it.</summary>
+    private static MainViewModel Preview() => new(
+        new StoreViewModel((_, _, _) => Task.FromResult(new ServiceReply(false, "none", null, null)), _ => { }),
+        opened => new ArticlesViewModel(opened, _ => Task.FromResult(new ServiceReply(false, "none", null, null)),
+            Path.Combine(Path.GetTempPath(), "fp-articles-" + Guid.NewGuid().ToString("N") + ".json")));
+
+    private static ArticleLibrary SampleArticles() => new(
+    [
+        New("d1", "daily", "מידות", "הכוח של מילה טובה", "איך משפט אחד משנה יום שלם"),
+        New("d2", "daily", "אמונה", "להתחיל מחדש בכל בוקר", "על \"מודה אני\" ועל ההזדמנות שיש בכל יום"),
+        New("d3", "daily", "זמן ומסכים", "עשר דקות בלי מסך", "תרגיל קטן שמחזיר את השקט הביתה, גם בימים עמוסים במיוחד"),
+        New("d4", "daily", "לימוד", "קביעת עיתים לתורה", "למה דווקא הקביעות היא מה שמחזיק"),
+        New("d5", "daily", "משפחה", "ארוחה אחת ביחד", "מה קורה כשכולם יושבים לשולחן"),
+        New("w1", "weekly", "לעומק", "שמירת העיניים בעידן המסכים", "מאמר שבועי על גדרים שנותנים חירות"),
+    ]);
+
+    private static Article New(string id, string kind, string category, string title, string subtitle) => new(id, kind, category, title, subtitle,
+        "\"מוות וחיים ביד לשון\" (משלי יח, כא)", 3,
+        [.. Enumerable.Repeat("כל אדם פוגש בכל יום עשרות אנשים, ולכל אחד מהם הוא יכול לומר מילה אחת טובה. זה לא עולה כסף ולא לוקח זמן, ובכל זאת אנחנו שוכחים. חכמינו לימדו שהמילה היא כלי בנייה: היא יכולה להרים אדם שנפל, ולתת לו כוח להמשיך.", 4)]);
+
+    private static StoreStatus SampleStore() => new(true, [.. StoreCatalog.All.Select(a => a.Id switch
     {
-        var host = Arrange(vm, 760, height);
+        "office" => new StoreItemStatus(a.Id, StoreState.Downloading, 0.43),
+        "libreoffice" => new StoreItemStatus(a.Id, StoreState.UpdateAvailable, Version: "26.8.3.2"),
+        "zoom" => new StoreItemStatus(a.Id, StoreState.Available, Problem: StoreProblems.Download),
+        "drive" => new StoreItemStatus(a.Id, StoreState.Installing),
+        "chatgpt" or "gmail" => new StoreItemStatus(a.Id, StoreState.Installed),
+        _ => new StoreItemStatus(a.Id, StoreState.Available),
+    })]);
+
+    private static void Render(MainViewModel vm, string name, double height = 860, double width = 1060)
+    {
+        var host = Arrange(vm, width, height);
         const double scale = 1.5;
-        var bmp = new RenderTargetBitmap((int)(760 * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        var bmp = new RenderTargetBitmap((int)(width * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bmp.Render(host);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bmp));
@@ -237,11 +273,11 @@ public sealed class ScreenshotTests
             Load();
             var catalog = SampleCatalog();
 
-            var vm = new MainViewModel();
+            var vm = Preview();
             vm.ShowForPreview(AppScreen.Welcome);
             Render(vm, "01-welcome");
 
-            vm = new MainViewModel();
+            vm = Preview();
             vm.Registration.Apply(catalog);
             vm.ShowForPreview(AppScreen.Register);
             Render(vm, "02-register-details");
@@ -263,7 +299,7 @@ public sealed class ScreenshotTests
             vm.Registration.Step = 4;
             Render(vm, "05-register-summary", 1100);
 
-            vm = new MainViewModel();
+            vm = Preview();
             vm.ShowForPreview(AppScreen.Activation);
             Render(vm, "06-activation");
 
@@ -279,7 +315,7 @@ public sealed class ScreenshotTests
                 SubmittedAt = DateTimeOffset.UtcNow.AddMinutes(-3),
                 LastChecked = DateTimeOffset.UtcNow.AddSeconds(-20),
             };
-            vm = new MainViewModel();
+            vm = Preview();
             vm.Registration.Apply(catalog);
             vm.ApplyForPreview(new ProtectionSnapshot
             {
@@ -289,7 +325,7 @@ public sealed class ScreenshotTests
             });
             Render(vm, "07-pending", 960);
 
-            vm = new MainViewModel();
+            vm = Preview();
             vm.Registration.Apply(catalog);
             vm.ApplyForPreview(new ProtectionSnapshot
             {
@@ -299,7 +335,7 @@ public sealed class ScreenshotTests
             });
             Render(vm, "08-rejected");
 
-            vm = new MainViewModel();
+            vm = Preview();
             vm.ApplyForPreview(new ProtectionSnapshot
             {
                 Overall = OverallState.Protected,
@@ -310,9 +346,31 @@ public sealed class ScreenshotTests
                 WindowsEdition = "Professional",
                 WindowsBuild = "22631",
             });
-            Render(vm, "09-status-protected", 1000);
+            Render(vm, "20-home-without-articles", 760);
+            vm.Page = HomePage.Protection;
+            Render(vm, "09-status-protected", 900);
+            vm.Store.Apply(SampleStore());
+            vm.Articles.Apply(SampleArticles(), new DateOnly(2026, 12, 29));
+            vm.Page = HomePage.Home;
+            Assert.Equal(6, vm.Rail.Count(r => r.IsShown));
+            Render(vm, "21-home", 760);
+            Render(vm, "22-home-small-screen", SmallScreen, 900);
+            Render(vm, "23-home-narrow", 900, 680);
+            vm.Page = HomePage.Apps;
+            Render(vm, "24-store", 1500);
+            Render(vm, "25-store-window", 760);
+            vm.Page = HomePage.Articles;
+            Render(vm, "26-articles", 900);
+            vm.Articles.Daily!.OpenCommand.Execute(null);
+            Assert.True(vm.Articles.IsReading);
+            Render(vm, "27-article", 900);
+            vm.Page = HomePage.Support;
+            Assert.False(vm.Articles.IsReading);
+            Render(vm, "28-support", 760);
+            vm.Page = HomePage.About;
+            Render(vm, "29-about", 760);
 
-            vm = new MainViewModel();
+            vm = Preview();
             vm.ApplyForPreview(new ProtectionSnapshot
             {
                 Overall = OverallState.ProtectedWithLimitations,
@@ -324,10 +382,11 @@ public sealed class ScreenshotTests
                 WindowsEdition = "Core",
                 WindowsBuild = "19045",
             });
+            vm.Page = HomePage.Protection;
             Render(vm, "10-status-limited", 1000);
 
             // Right after activation: Chrome is open and downloads the picture filter by itself.
-            vm = new MainViewModel();
+            vm = Preview();
             vm.ApplyForPreview(new ProtectionSnapshot
             {
                 Overall = OverallState.Connecting,
@@ -339,10 +398,10 @@ public sealed class ScreenshotTests
                 WindowsBuild = "22631",
             });
             Assert.True(vm.HasSetupNote);
-            Render(vm, "12-status-chrome-downloads-filter", 1000);
+            Render(vm, "12-status-chrome-downloads-filter", 760);
 
             // The free height of a 1920x1080 laptop at 150% (as on the customer's PC), paused, with a new version to install.
-            vm = new MainViewModel();
+            vm = Preview();
             vm.ApplyForPreview(new ProtectionSnapshot
             {
                 Overall = OverallState.Paused,
@@ -355,7 +414,9 @@ public sealed class ScreenshotTests
                 WindowsEdition = "Professional",
                 WindowsBuild = "26200",
             });
+            vm.Page = HomePage.Protection;
             Render(vm, "13-status-paused-small-screen", SmallScreen);
+            vm.Page = HomePage.Home;
             vm.Update.Preview("1.0.2", progress: null);
             Render(vm, "14-update-available-small-screen", SmallScreen);
             vm.Update.Preview("1.0.2", progress: 0.43);
@@ -383,6 +444,68 @@ public sealed class ScreenshotTests
         });
         Assert.True(errors.Messages.Count == 0, "Binding errors:\n" + string.Join("\n", errors.Messages.Take(20)));
         Assert.True(File.Exists(Path.Combine(OutDir, "05-register-summary.png")));
+    }
+
+    [Fact]
+    public void The_store_sends_the_id_and_follows_the_installation_to_its_end()
+    {
+        RunSta(() =>
+        {
+            Load();
+            var sent = new List<string>();
+            var state = StoreState.Available;
+            var opened = new List<string>();
+            var store = new StoreViewModel((command, args, _) =>
+            {
+                sent.Add(command + " " + (string?)args?["id"]);
+                state = command == "store_install" ? StoreState.Downloading : command == "store" && state == StoreState.Downloading ? StoreState.Installed : state;
+                var status = new StoreStatus(true, [new StoreItemStatus("zoom", state, 0.5), new StoreItemStatus("chatgpt", StoreState.Installed)]);
+                return Task.FromResult(new ServiceReply(true, null, null, JsonSerializer.SerializeToNode(status, Wire)));
+            }, app => opened.Add(app.Id));
+            store.RefreshAsync().GetAwaiter().GetResult();
+            Assert.Equal(["zoom", "chatgpt"], store.Groups.SelectMany(g => g.Items).Select(i => i.Id));
+            var zoom = store.Groups.SelectMany(g => g.Items).Single(i => i.Id == "zoom");
+            Assert.True(zoom is { CanInstall: true, CanOpen: false, CanRemove: false, IsBusy: false });
+            zoom.InstallCommand.Execute(null);
+            Assert.True(zoom is { CanInstall: false, IsBusy: true, State: "מוריד… 50%" });
+            Assert.True(SpinWait.SpinUntil(() => zoom.CanOpen, TimeSpan.FromSeconds(10)));          // asked again every second
+            Assert.Equal(["store ", "store_install zoom", "store "], sent);
+            zoom.OpenCommand.Execute(null);
+            Assert.Equal(["zoom"], opened);
+            Assert.True(store.Groups.SelectMany(g => g.Items).Single(i => i.Id == "chatgpt").CanRemove);
+
+            store.Apply(new StoreStatus(false, []));
+            Assert.False(store.IsOn);
+        });
+    }
+
+    [Fact]
+    public void An_article_that_was_read_stays_marked_the_next_time()
+    {
+        RunSta(() =>
+        {
+            Load();
+            var file = Path.Combine(Path.GetTempPath(), "fp-read-" + Guid.NewGuid().ToString("N"), "read.json");
+            ArticlesViewModel Open()
+            {
+                var vm = new ArticlesViewModel(() => { }, _ => Task.FromResult(new ServiceReply(false, null, null, null)), file);
+                vm.Apply(SampleArticles(), new DateOnly(2026, 12, 29));
+                return vm;
+            }
+
+            var articles = Open();
+            articles.Categories.Single(c => c.Name == "לימוד").IsSelected = true;
+            Assert.Equal("d4", Assert.Single(articles.List).Article.Id);
+            Assert.Single(articles.Categories, c => c.IsSelected);
+            articles.List[0].OpenCommand.Execute(null);
+            Assert.True(articles.IsReading && articles.OpenIsUnread);
+            articles.ReadCommand.Execute(null);
+            Assert.True(articles.OpenIsRead);
+            articles = Open();
+            Assert.Equal(["d4"], articles.List.Where(a => a.IsRead).Select(a => a.Article.Id));
+            Assert.Equal("קראתם 1 מתוך 6 מאמרים", articles.ReadLine);
+            Directory.Delete(Path.GetDirectoryName(file)!, recursive: true);
+        });
     }
 
     [Fact]

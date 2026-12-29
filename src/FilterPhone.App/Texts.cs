@@ -1,4 +1,7 @@
+using System.Globalization;
+using System.Windows.Media;
 using FilterPhone.Core.Status;
+using FilterPhone.Core.Store;
 
 namespace FilterPhone.App;
 
@@ -35,6 +38,73 @@ public static class Texts
         Layers.ChromeExtension => "רכיב סינון התמונות בכרום",
         _ => layer,
     };
+
+    // ---- the store
+
+    public static string StoreGroup(string group) => group switch
+    {
+        "work" => "עבודה ולימודים",
+        "ai" => "בינה מלאכותית",
+        "talk" => "דואר, הודעות ופגישות",
+        _ => "כלים",
+    };
+
+    /// <summary>The colour of a program's tile and the drawing in it (our own drawings, not the makers' logos).</summary>
+    public static (Color Color, string Icon) StoreLook(string id) => id switch
+    {
+        "office" => (Color.FromRgb(0xC4, 0x43, 0x1F), "IconDocs"),
+        "office_web" => (Color.FromRgb(0x18, 0x5A, 0xBD), "IconDocs"),
+        "libreoffice" => (Color.FromRgb(0x1C, 0x7C, 0x2E), "IconNote"),
+        "gdocs" => (Color.FromRgb(0x2F, 0x6F, 0xDE), "IconNote"),
+        "gsheets" => (Color.FromRgb(0x18, 0x80, 0x38), "IconGrid"),
+        "reader" => (Color.FromRgb(0xB3, 0x1E, 0x1E), "IconPage"),
+        "chatgpt" => (Color.FromRgb(0x14, 0x7D, 0x66), "IconSpark"),
+        "gemini" => (Color.FromRgb(0x4B, 0x62, 0xC9), "IconSpark"),
+        "claude" => (Color.FromRgb(0xB8, 0x5C, 0x3C), "IconSpark"),
+        "whatsapp" => (Color.FromRgb(0x15, 0x85, 0x4B), "IconChat"),
+        "gmail" => (Color.FromRgb(0xC5, 0x38, 0x2C), "IconMail"),
+        "zoom" => (Color.FromRgb(0x22, 0x66, 0xD9), "IconVideo"),
+        "sefaria" => (Color.FromRgb(0x2B, 0x4C, 0x7E), "IconBook"),
+        "gtranslate" => (Color.FromRgb(0x3A, 0x6F, 0xC9), "IconGlobe"),
+        "gcalendar" => (Color.FromRgb(0x1F, 0x6F, 0xC4), "IconCalendar"),
+        "drive" => (Color.FromRgb(0x9A, 0x6B, 0x00), "IconCloud"),
+        _ => (Color.FromRgb(0x0B, 0x78, 0xBD), "IconApps"),
+    };
+
+    public static string StoreLine(StoreItemStatus s) => s.State switch
+    {
+        StoreState.Waiting => "ממתין לתורו…",
+        StoreState.Downloading => s.Progress > 0 ? $"מוריד… {(int)(s.Progress * 100)}%" : "מוריד…",
+        StoreState.Installing => "מתקין… אפשר להמשיך לעבוד בינתיים.",
+        _ when s.Problem is { } problem => problem switch
+        {
+            StoreProblems.Download => "ההורדה לא הסתיימה. בדקו את החיבור לאינטרנט ונסו שוב.",
+            StoreProblems.NotTrusted => "הקובץ שהורד לא חתום על ידי היצרן, ולכן לא הותקן.",
+            StoreProblems.InUse => "Windows מתקין עכשיו משהו אחר. נסו שוב בעוד כמה דקות.",
+            _ => "ההתקנה לא הצליחה. נסו שוב, ואם זה חוזר — פנו לתמיכה.",
+        },
+        StoreState.UpdateAvailable => "יש גרסה חדשה",
+        StoreState.Installed => "מותקן",
+        _ => string.Empty,
+    };
+
+    public static string Greeting(int hour) => hour switch
+    {
+        >= 5 and < 12 => "בוקר טוב",
+        >= 12 and < 17 => "צהריים טובים",
+        >= 17 and < 22 => "ערב טוב",
+        _ => "לילה טוב",
+    };
+
+    /// <summary>"יום שלישי, י״ט בטבת תשפ״ז · 29 בדצמבר 2026"</summary>
+    public static string Date(DateTime now)
+    {
+        var hebrew = new CultureInfo("he-IL");
+        var plain = now.ToString("d בMMMM yyyy", hebrew);
+        var day = now.ToString("dddd", hebrew);
+        hebrew.DateTimeFormat.Calendar = new HebrewCalendar();
+        return $"{(day.StartsWith("יום", StringComparison.Ordinal) ? day : "יום " + day)}, {now.ToString("d בMMMM yyyy", hebrew)} · {plain}";
+    }
 
     public static string StateWord(CheckState s) => s switch
     {

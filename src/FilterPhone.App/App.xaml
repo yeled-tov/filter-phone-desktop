@@ -15,7 +15,10 @@
     <SolidColorBrush x:Key="AccentContainer" Color="#FFF6D6"/>
     <SolidColorBrush x:Key="Ink" Color="#1B2733"/>
     <SolidColorBrush x:Key="Muted" Color="#55606B"/>
-    <SolidColorBrush x:Key="Page" Color="#F8FAFC"/>
+    <LinearGradientBrush x:Key="Page" StartPoint="0.5,0" EndPoint="0.5,1">
+      <GradientStop Color="#F3F6FA" Offset="0"/>
+      <GradientStop Color="#E8EEF4" Offset="1"/>
+    </LinearGradientBrush>
     <SolidColorBrush x:Key="Card" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="Line" Color="#D6DEE6"/>
     <SolidColorBrush x:Key="Track" Color="#E4EAF0"/>
@@ -29,6 +32,26 @@
     <LinearGradientBrush x:Key="HeroGradient" StartPoint="1,0" EndPoint="0,1">
       <GradientStop Color="#E2F1FA" Offset="0"/>
       <GradientStop Color="#FFFFFF" Offset="1"/>
+    </LinearGradientBrush>
+
+    <!-- Glass panels, as in the phone app (glass.dart). The layout is right-to-left: 0,0 is the top right corner. No shadows
+         or blur: Windows draws them slowly on a PC without a graphics card. -->
+    <LinearGradientBrush x:Key="Glass" StartPoint="0,0" EndPoint="1,1">
+      <GradientStop Color="#EBFFFFFF" Offset="0"/>
+      <GradientStop Color="#9EFFFFFF" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="GlassLine" Color="#D3DDE7"/>
+    <LinearGradientBrush x:Key="GlassGold" StartPoint="0,0" EndPoint="1,1">
+      <GradientStop Color="#F2FFF3CD" Offset="0"/>
+      <GradientStop Color="#B3FFFFFF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassBlue" StartPoint="0,0" EndPoint="1,1">
+      <GradientStop Color="#F2D6ECFB" Offset="0"/>
+      <GradientStop Color="#B3FFFFFF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="DailyBlue" StartPoint="0,0" EndPoint="1,1">
+      <GradientStop Color="#35587A" Offset="0"/>
+      <GradientStop Color="#3F8FC4" Offset="1"/>
     </LinearGradientBrush>
 
     <!-- Line icons on a 24x24 grid (drawn, so they look the same on every Windows version). -->
@@ -54,6 +77,20 @@
     <Geometry x:Key="IconStar">M12,2.8 L14.8,8.6 L21.2,9.3 L16.4,13.7 L17.8,20.1 L12,16.9 L6.2,20.1 L7.6,13.7 L2.8,9.3 L9.2,8.6 Z</Geometry>
     <Geometry x:Key="IconChevron">M6,9 L12,15 L18,9</Geometry>
     <Geometry x:Key="IconBack">M9,5 L16,12 L9,19</Geometry>
+
+    <Geometry x:Key="IconHome">M3.5,11 L12,3.5 L20.5,11 M6,9 V20 H18 V9 M10,20 V14 H14 V20</Geometry>
+    <Geometry x:Key="IconSun">M12,8 A4,4 0 1 1 11.99,8 Z M12,2.5 V4.5 M12,19.5 V21.5 M2.5,12 H4.5 M19.5,12 H21.5 M5.3,5.3 L6.7,6.7 M17.3,17.3 L18.7,18.7 M5.3,18.7 L6.7,17.3 M17.3,6.7 L18.7,5.3</Geometry>
+    <Geometry x:Key="IconCalendar">M4,5.5 H20 V20 H4 Z M4,10 H20 M8,3 V7 M16,3 V7 M8,14 H10 M14,14 H16</Geometry>
+    <Geometry x:Key="IconBook">M12,6.5 C10,4.8 7,4.2 3.5,4.5 V18.5 C7,18.2 10,18.8 12,20.5 C14,18.8 17,18.2 20.5,18.5 V4.5 C17,4.2 14,4.8 12,6.5 Z M12,6.5 V20.5</Geometry>
+    <Geometry x:Key="IconSpark">M11,4 C11.8,9 13,10.2 18,11 C13,11.8 11.8,13 11,18 C10.2,13 9,11.8 4,11 C9,10.2 10.2,9 11,4 Z M18.5,15.5 V20.5 M16,18 H21</Geometry>
+    <Geometry x:Key="IconChat">M4,5 H20 V16.5 H11 L7,20.5 V16.5 H4 Z M8,9.5 H16 M8,12.5 H13</Geometry>
+    <Geometry x:Key="IconVideo">M3,6.5 H15.5 V17.5 H3 Z M15.5,10.5 L21,7.5 V16.5 L15.5,13.5</Geometry>
+    <Geometry x:Key="IconCloud">M7,18.5 A4.5,4.5 0 0 1 7,9.5 A5.5,5.5 0 0 1 17.6,10.6 A4,4 0 0 1 17.5,18.5 Z</Geometry>
+    <Geometry x:Key="IconGrid">M4,4.5 H20 V19.5 H4 Z M4,9.5 H20 M4,14.5 H20 M10,4.5 V19.5</Geometry>
+    <Geometry x:Key="IconPage">M6,3 H14.5 L18.5,7 V21 H6 Z M14.5,3 V7 H18.5 M9,16.5 C12,14.5 13,12 12,10.5 C11,12 12.5,15.5 15.5,16.5</Geometry>
+    <Geometry x:Key="IconDocs">M8,6.5 H19.5 V20.5 H8 Z M4.5,16.5 V3.5 H15.5 M11,11 H16.5 M11,14 H16.5 M11,17 H14.5</Geometry>
+    <Geometry x:Key="IconInfo">M12,3 A9,9 0 1 1 11.99,3 Z M12,11 V16.5 M12,7.6 V8</Geometry>
+    <Geometry x:Key="IconTextSize">M3,18.5 L7.5,6.5 L12,18.5 M4.6,14.5 H10.4 M13.5,18.5 L17,10 L20.5,18.5 M14.7,15.8 H19.3</Geometry>
 
     <!-- Icons must not be mirrored by the right-to-left layout. -->
     <Style x:Key="Icon" TargetType="Path">
@@ -357,7 +394,7 @@
                 <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
               </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="{StaticResource Page}"/>
+                <Setter TargetName="Bd" Property="Background" Value="#F3F6FA"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -424,25 +461,38 @@
     </Style>
 
     <!-- Tabs of the status page as pills. -->
-    <!-- Only the header is coloured: the page inside a tab inherits the tab's own Foreground. -->
-    <Style x:Key="PillTab" TargetType="TabItem">
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="FontSize" Value="14"/>
+    <Style TargetType="CheckBox" BasedOn="{StaticResource OptionCheck}"/>
+
+    <!-- ===================================================== the pages of an activated PC -->
+    <Style x:Key="GlassPanel" TargetType="Border">
+      <Setter Property="Background" Value="{StaticResource Glass}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource GlassLine}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="22"/>
+      <Setter Property="Padding" Value="18"/>
+    </Style>
+
+    <!-- A glass tile that opens something. -->
+    <Style x:Key="GlassTile" TargetType="Button">
+      <Setter Property="Background" Value="{StaticResource Glass}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource GlassLine}"/>
       <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+      <Setter Property="Padding" Value="16,14"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
       <Setter Property="Template">
         <Setter.Value>
-          <ControlTemplate TargetType="TabItem">
-            <Border x:Name="Bd" Background="Transparent" CornerRadius="14" Padding="16,8" Margin="0,0,6,0">
-              <ContentPresenter x:Name="Head" ContentSource="Header" RecognizesAccessKey="True"
-                                TextElement.Foreground="{StaticResource Navy}" TextElement.FontWeight="SemiBold"/>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                    CornerRadius="22" Padding="{TemplateBinding Padding}">
+              <ContentPresenter/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryContainer}"/>
-                <Setter TargetName="Head" Property="TextElement.Foreground" Value="{StaticResource Primary}"/>
-              </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryContainer}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Primary}"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -450,7 +500,69 @@
       </Setter>
     </Style>
 
-    <Style TargetType="CheckBox" BasedOn="{StaticResource OptionCheck}"/>
+    <!-- The pages, on the side: icon above its name, the open page in blue (the bottom bar of the phone app). -->
+    <Style x:Key="RailItem" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,2"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="16" Padding="4,7">
+              <StackPanel>
+                <Path x:Name="Mark" Data="{Binding Icon}" Style="{StaticResource Icon}" Stroke="#4A6A86" Width="21" Height="21" StrokeThickness="1.9"/>
+                <TextBlock x:Name="Head" Text="{Binding Title}" Foreground="#4A6A86" FontSize="12" FontWeight="SemiBold" TextAlignment="Center" Margin="0,3,0,0"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryContainer}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{StaticResource Primary}"/>
+                <Setter TargetName="Mark" Property="Stroke" Value="White"/>
+                <Setter TargetName="Head" Property="Foreground" Value="White"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- A subject above the list of articles (ChoiceChip). -->
+    <Style x:Key="ChoiceChip" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,0,8,8"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Bd" Background="{StaticResource Glass}" BorderBrush="{StaticResource GlassLine}" BorderThickness="1" CornerRadius="14" Padding="13,6">
+              <TextBlock x:Name="Head" Text="{Binding Name}" Foreground="{StaticResource Navy}" FontWeight="SemiBold" FontSize="13"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Primary}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{StaticResource Primary}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Primary}"/>
+                <Setter TargetName="Head" Property="Foreground" Value="White"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="PageTitle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+      <Setter Property="FontSize" Value="25"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{StaticResource Navy}"/>
+    </Style>
+    <Style x:Key="GroupTitle" TargetType="TextBlock" BasedOn="{StaticResource CardTitle}">
+      <Setter Property="Margin" Value="4,18,4,10"/>
+    </Style>
 
     <BooleanToVisibilityConverter x:Key="Visible"/>
   </Application.Resources>

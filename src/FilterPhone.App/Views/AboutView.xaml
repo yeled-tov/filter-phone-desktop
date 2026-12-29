@@ -1,0 +1,28 @@
+<UserControl x:Class="FilterPhone.App.Views.AboutView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Version, updates and privacy. DataContext: MainViewModel. -->
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel MaxWidth="760" Margin="20,18,20,12">
+      <Border Style="{StaticResource GlassPanel}" Margin="0,0,0,14">
+        <StackPanel>
+          <TextBlock Style="{StaticResource Title}" Text="FilterPhone למחשב"/>
+          <TextBlock Margin="0,6,0,0" Text="{Binding Version}"/>
+          <TextBlock Style="{StaticResource Hint}" Text="{Binding WindowsLine}"/>
+          <TextBlock Margin="0,10,0,0" Text="התוכנה בודקת לבד אם יש גרסה חדשה. כשיש, מופיע למעלה הכפתור &quot;עדכון עכשיו&quot;: היא מורידה את העדכון, מתקינה אותו ונפתחת מחדש. ההרשמה וההגדרות נשמרות."/>
+          <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="{Binding Update.Status}" AutomationProperties.LiveSetting="Polite"/>
+          <WrapPanel Margin="0,12,0,0">
+            <Button Content="בדיקת עדכונים עכשיו" Command="{Binding Update.CheckCommand}"/>
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+      <Border Style="{StaticResource GlassPanel}" Margin="0,0,0,14">
+        <StackPanel>
+          <TextBlock Style="{StaticResource CardTitle}" Text="פרטיות"/>
+          <TextBlock Margin="0,6,0,0" Text="הסינון נעשה בתוך כרום, והגלישה לא עוברת דרך FilterPhone. כדי לבדוק תמונות מהר, כתובות התמונות שבדף נשלחות לשרת של FilterPhone, והוא מחזיר אם להציג אותן. הכתובות עצמן לא נשמרות בשרת. כשהשרת לא זמין, התמונות נבדקות במחשב עצמו. סרטונים נבדקים רק במחשב. כדי לחסום אתרים, השרת מקבל מכרום את שמות האתרים שנפתחים (השם בלבד, בלי כתובת הדף ובלי תוכנו). התוכנה לא אוספת ולא שולחת סיסמאות, תוכן דפים או קבצים. לשרת נשלח דיווח טכני קצר: גרסת התוכנה ותוצאות הבדיקות."/>
+          <TextBlock Margin="0,8,0,0" Text="רכיבים: ‏.NET (Microsoft). בכרום מותקן גם חוסם הפרסומות AdBlocker Ultimate, מחנות Chrome. הרישיונות נמצאים בקובץ THIRD-PARTY-NOTICES.txt בתיקיית ההתקנה."/>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -25,6 +25,7 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\filterphone.ico" />
+    <Resource Include="Assets\logo.png" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\FilterPhone.Core\FilterPhone.Core.csproj" />

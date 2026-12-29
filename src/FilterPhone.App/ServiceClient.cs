@@ -49,8 +49,9 @@ public static partial class ServiceClient
         return new ServiceReply(r.Ok, r.Error, r.Message, r.Data);
     }
 
-    public static ProtectionSnapshot? ParseSnapshot(JsonNode? data) =>
-        data is null ? null : data.Deserialize<ProtectionSnapshot>(Options);
+    public static ProtectionSnapshot? ParseSnapshot(JsonNode? data) => Parse<ProtectionSnapshot>(data);
+
+    internal static T? Parse<T>(JsonNode? data) where T : class => data?.Deserialize<T>(Options);
 
     private static void VerifyServer(NamedPipeClientStream pipe)
     {

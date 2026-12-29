@@ -43,7 +43,7 @@ internal sealed class ChromeOpener(Func<bool>? isOpen = null, Action? open = nul
         }
     }
 
-    private static void Open()
+    internal static void Open()
     {
         try
         {
