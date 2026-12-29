@@ -333,14 +333,27 @@ jobs:
           $registered | ConvertTo-Json -Depth 10 | Set-Content $state -Encoding utf8NoBOM
           Start-Service FilterPhoneService
           $session = (Get-Process -Id $PID).SessionId
+          # Asked straight on the service's pipe: the installer closes every program that runs from the installed folder, and
+          # for a console program ("--status") Windows does it with Ctrl+C, which also ends this script.
+          function Get-Shown {
+            $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'FilterPhone.Service.v1', [IO.Pipes.PipeDirection]::InOut)
+            try {
+              $pipe.Connect(1000)
+              $ask = [Text.Encoding]::UTF8.GetBytes((@{ v = 1; id = [guid]::NewGuid().ToString('N'); cmd = 'status'; args = @{} } | ConvertTo-Json -Compress))
+              $pipe.Write([BitConverter]::GetBytes([int]$ask.Length), 0, 4); $pipe.Write($ask, 0, $ask.Length); $pipe.Flush()
+              $answer = [IO.BinaryReader]::new($pipe)
+              $data = ([Text.Encoding]::UTF8.GetString($answer.ReadBytes($answer.ReadInt32())) | ConvertFrom-Json).data
+              "$($data.overall) $($data.deviceId)"
+            } catch { } finally { $pipe.Dispose() }
+          }
           $p = Start-Process installer\output\FilterPhone-Desktop-Setup.exe -PassThru -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/REOPEN=$session", "/LOG=$env:RUNNER_TEMP\fp-update.log"
           $null = $p.Handle                  # without it the exit code is not kept
           $started = (Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='FilterPhoneService'").ProcessId).StartTime
           $seen = @(); $after = 0
           foreach ($i in 1..240) {
-            $status = & "$dir\FilterPhone.Service.exe" --status 2>$null | Out-String
-            if ($status -match '"overall": "(\w+)"') {
-              $seen += "$($Matches[1]) $([regex]::Match($status, '"deviceId": \d+').Value)"
+            $shown = Get-Shown
+            if ($shown) {
+              $seen += $shown
               if ($p.HasExited) { $after++ }
             }
             if ($after -ge 10) { break }
@@ -349,7 +362,7 @@ jobs:
           if (-not $p.HasExited -or $p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\fp-update.log" -Tail 60; throw "The update failed ($($p.ExitCode))." }
           $seen | Group-Object | ForEach-Object { Write-Host "  shown $($_.Count) times during and after the update: $($_.Name)" }
           if ($after -lt 10) { throw "The service did not answer after the update." }
-          if (@($seen | Where-Object { $_ -ne 'Paused "deviceId": 4242' })) { throw "The PC did not stay registered and paused through the update." }
+          if (@($seen | Where-Object { $_ -ne 'Paused 4242' })) { throw "The PC did not stay registered and paused through the update." }
           if ((Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='FilterPhoneService'").ProcessId).StartTime -le $started) { throw "The service was not restarted, so this check proves nothing." }
           foreach ($i in 1..30) { $app = Get-CimInstance Win32_Process -Filter "Name='FilterPhone.exe'"; if ($app) { break }; Start-Sleep 1 }
           if (-not $app) { throw "The program was not opened again after the update." }
